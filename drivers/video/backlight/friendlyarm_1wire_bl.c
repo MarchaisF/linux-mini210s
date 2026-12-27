@@ -1,24 +1,37 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * FriendlyARM Mini210s / Tiny210 1-wire LCD backlight driver
+ * FriendlyARM Mini210s / Tiny210 1-wire LCD backlight & bezel keys driver
  *
  * Implements the 9600 bps single-wire protocol used by FriendlyARM LCD
- * boards (S700, S70, H43, P43, etc.) over a single GPIO (GPH1_2 on Mini210s).
+ * boards (S700, S70, H43, P43, etc.) over a single GPIO (GPH1_2 on Mini210s):
+ *   - REQ_INFO (0x60): LCD panel type & MCU firmware version
+ *   - REQ_KEY  (0x30): LCD bezel button(s) (KEY_HOMEPAGE, KEY_MENU, KEY_BACK)
+ *   - 0x80 | level   : Backlight brightness (0..127)
  */
 
 #include <linux/backlight.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
+#include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
+#include <linux/workqueue.h>
 
 #define FA_1WIRE_BIT_US		104
+#define FA_1WIRE_REQ_KEY	0x30U
+#define FA_1WIRE_REQ_TS		0x40U
 #define FA_1WIRE_REQ_INFO	0x60U
 #define FA_1WIRE_REQ_BL_BASE	0x80U
 #define FA_1WIRE_MAX_BRIGHTNESS	127
+
+static const unsigned int fa_1wire_keycodes[] = {
+	KEY_HOMEPAGE,
+	KEY_MENU,
+	KEY_BACK,
+};
 
 static const u8 fa_1wire_crc8_tab[256] = {
 	0x00, 0x07, 0x0E, 0x09, 0x1C, 0x1B, 0x12, 0x15,
@@ -58,6 +71,9 @@ static const u8 fa_1wire_crc8_tab[256] = {
 struct fa_1wire_bl {
 	struct gpio_desc *gpio;
 	struct mutex lock;
+	struct delayed_work keepalive_work;
+	u8 brightness;
+	u8 last_keys;
 };
 
 static u8 fa_1wire_crc8(u8 crc, u8 val)
@@ -79,9 +95,9 @@ static int fa_1wire_xfer(struct fa_1wire_bl *bl, u8 req, u32 *resp_out)
 	gpiod_direction_output(bl->gpio, 1);
 	udelay(FA_1WIRE_BIT_US);
 
-	/* Start bit (LOW) */
+	/* Start bit (LOW for 2 bit-times = 208 us, matching FriendlyARM MCU) */
 	gpiod_set_value(bl->gpio, 0);
-	udelay(FA_1WIRE_BIT_US);
+	udelay(2 * FA_1WIRE_BIT_US);
 
 	/* 16-bit request + CRC8, MSB first */
 	for (i = 15; i >= 0; i--) {
@@ -121,6 +137,15 @@ static int fa_1wire_xfer(struct fa_1wire_bl *bl, u8 req, u32 *resp_out)
 	return 0;
 }
 
+static void fa_1wire_keepalive_fn(struct work_struct *work)
+{
+	struct fa_1wire_bl *bl = container_of(work, struct fa_1wire_bl, keepalive_work.work);
+
+	fa_1wire_xfer(bl, FA_1WIRE_REQ_TS, NULL);
+	if (bl->brightness < FA_1WIRE_MAX_BRIGHTNESS)
+		queue_delayed_work(system_dfl_wq, &bl->keepalive_work, msecs_to_jiffies(50));
+}
+
 static int fa_1wire_bl_update_status(struct backlight_device *bd)
 {
 	struct fa_1wire_bl *bl = bl_get_data(bd);
@@ -131,8 +156,12 @@ static int fa_1wire_bl_update_status(struct backlight_device *bd)
 	if (brightness > FA_1WIRE_MAX_BRIGHTNESS)
 		brightness = FA_1WIRE_MAX_BRIGHTNESS;
 
-	/* Ignore response CRC on backlight writes: some panels don't echo */
-	fa_1wire_xfer(bl, FA_1WIRE_REQ_BL_BASE | (u8)brightness, NULL);
+	bl->brightness = (u8)brightness;
+	fa_1wire_xfer(bl, FA_1WIRE_REQ_BL_BASE | bl->brightness, NULL);
+	if (bl->brightness < FA_1WIRE_MAX_BRIGHTNESS)
+		mod_delayed_work(system_dfl_wq, &bl->keepalive_work, msecs_to_jiffies(50));
+	else
+		cancel_delayed_work(&bl->keepalive_work);
 	return 0;
 }
 
@@ -140,21 +169,48 @@ static const struct backlight_ops fa_1wire_bl_ops = {
 	.update_status = fa_1wire_bl_update_status,
 };
 
+static void fa_1wire_poll_keys(struct input_dev *input)
+{
+	struct fa_1wire_bl *bl = input_get_drvdata(input);
+	u32 resp = 0;
+	u8 keys, changed;
+	int i;
+
+	if (fa_1wire_xfer(bl, FA_1WIRE_REQ_KEY, &resp))
+		return;
+
+	keys = (resp >> 8) & 0x07;
+	changed = keys ^ bl->last_keys;
+	if (!changed)
+		return;
+
+	bl->last_keys = keys;
+	for (i = 0; i < ARRAY_SIZE(fa_1wire_keycodes); i++) {
+		if (changed & BIT(i))
+			input_report_key(input, fa_1wire_keycodes[i],
+					 !!(keys & BIT(i)));
+	}
+	input_sync(input);
+}
+
 static int fa_1wire_bl_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct backlight_properties props = { 0 };
 	struct backlight_device *bd;
+	struct input_dev *input;
 	struct fa_1wire_bl *bl;
 	u32 info = 0;
 	u32 def_brightness = FA_1WIRE_MAX_BRIGHTNESS;
-	int ret;
+	int ret, i;
 
 	bl = devm_kzalloc(dev, sizeof(*bl), GFP_KERNEL);
 	if (!bl)
 		return -ENOMEM;
 
 	mutex_init(&bl->lock);
+	INIT_DELAYED_WORK(&bl->keepalive_work, fa_1wire_keepalive_fn);
+	bl->brightness = FA_1WIRE_MAX_BRIGHTNESS;
 	bl->gpio = devm_gpiod_get(dev, NULL, GPIOD_OUT_HIGH);
 	if (IS_ERR(bl->gpio))
 		return dev_err_probe(dev, PTR_ERR(bl->gpio), "failed to get 1-wire GPIO\n");
@@ -180,8 +236,34 @@ static int fa_1wire_bl_probe(struct platform_device *pdev)
 	if (IS_ERR(bd))
 		return PTR_ERR(bd);
 
+	platform_set_drvdata(pdev, bl);
 	backlight_update_status(bd);
+
+	input = devm_input_allocate_device(dev);
+	if (input) {
+		input->name = "friendlyarm-1wire-keys";
+		input->id.bustype = BUS_HOST;
+		input_set_drvdata(input, bl);
+		for (i = 0; i < ARRAY_SIZE(fa_1wire_keycodes); i++)
+			input_set_capability(input, EV_KEY, fa_1wire_keycodes[i]);
+		ret = input_setup_polling(input, fa_1wire_poll_keys);
+		if (!ret) {
+			input_set_poll_interval(input, 100);
+			ret = input_register_device(input);
+		}
+		if (ret)
+			dev_warn(dev, "1-wire keys input registration failed: %d\n", ret);
+	}
+
 	return 0;
+}
+
+static void fa_1wire_bl_remove(struct platform_device *pdev)
+{
+	struct fa_1wire_bl *bl = platform_get_drvdata(pdev);
+
+	if (bl)
+		cancel_delayed_work_sync(&bl->keepalive_work);
 }
 
 static const struct of_device_id fa_1wire_bl_of_match[] = {
@@ -196,8 +278,9 @@ static struct platform_driver fa_1wire_bl_driver = {
 		.of_match_table = fa_1wire_bl_of_match,
 	},
 	.probe = fa_1wire_bl_probe,
+	.remove = fa_1wire_bl_remove,
 };
 module_platform_driver(fa_1wire_bl_driver);
 
-MODULE_DESCRIPTION("FriendlyARM 1-wire LCD backlight driver");
+MODULE_DESCRIPTION("FriendlyARM 1-wire LCD backlight and bezel keys driver");
 MODULE_LICENSE("GPL");

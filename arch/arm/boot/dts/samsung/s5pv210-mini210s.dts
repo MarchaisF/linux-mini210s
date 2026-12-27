@@ -24,6 +24,7 @@
 	beeper {
 		compatible = "pwm-beeper";
 		pwms = <&pwm 0 1000000 0>;
+		amp-supply = <&vcc_3v3>;
 	};
 
 	sound {
@@ -70,6 +71,14 @@
 		clock-frequency = <32768>;
 	};
 
+	vcc_3v3: regulator-3v3 {
+		compatible = "regulator-fixed";
+		regulator-name = "VCC_3V3";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		regulator-always-on;
+	};
+
 	dc5v_reg: regulator-0 {
 		compatible = "regulator-fixed";
 		regulator-name = "DC5V";
@@ -83,6 +92,7 @@
 		interrupt-parent = <&gph0>;
 		interrupts = <7 IRQ_TYPE_LEVEL_HIGH>;
 		davicom,no-eeprom;
+		vcc-supply = <&vcc_3v3>;
 	};
 
 	nand-controller@b0e00000 {
@@ -160,6 +170,13 @@
 
 	gpio-keys {
 		compatible = "gpio-keys";
+
+		button-home {
+			label = "HOME";
+			linux,code = <KEY_HOME>;
+			gpios = <&gph1 7 GPIO_ACTIVE_LOW>;
+			wakeup-source;
+		};
 
 		key-1 {
 			label = "K1";
@@ -265,6 +282,7 @@
 	eeprom@50 {
 		compatible = "atmel,24c08";
 		reg = <0x50>;
+		vcc-supply = <&vcc_3v3>;
 	};
 
 	wm8960: codec@1a {
@@ -272,6 +290,11 @@
 		reg = <0x1a>;
 		#sound-dai-cells = <0>;
 		wlf,shared-lrclk;
+		DCVDD-supply = <&vcc_3v3>;
+		DBVDD-supply = <&vcc_3v3>;
+		AVDD-supply = <&vcc_3v3>;
+		SPKVDD1-supply = <&dc5v_reg>;
+		SPKVDD2-supply = <&dc5v_reg>;
 	};
 };
 
@@ -344,5 +367,6 @@
 };
 
 &adc {
+	vdd-supply = <&vcc_3v3>;
 	status = "okay";
 };

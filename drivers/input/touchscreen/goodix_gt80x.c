@@ -76,11 +76,13 @@ static int gt80x_init_panel(struct gt80x_ts *ts)
 	};
 	int retry, ret = -EIO;
 
-	for (retry = 0; retry < 5; retry++) {
+	for (retry = 0; retry < 15; retry++) {
+		u8 ping = 0x00;
+		gt80x_i2c_write(ts->client, &ping, 1);
 		ret = gt80x_i2c_write(ts->client, cfg, sizeof(cfg));
 		if (!ret)
 			return 0;
-		msleep(10);
+		msleep(30);
 	}
 	return ret;
 }
