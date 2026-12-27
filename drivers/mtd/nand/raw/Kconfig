@@ -538,4 +538,14 @@ config MTD_NAND_DISKONCHIP_BBTWRITE
 	  load time (assuming you build diskonchip as a module) with the module
 	  parameter "inftl_bbt_write=1".
 
+config MTD_NAND_S5PV210
+	tristate "NAND Flash support for Samsung S5PV210 (BCH40/1KiB)"
+	depends on ARCH_S5PV210 || COMPILE_TEST
+	depends on HAS_IOMEM
+	select BCH
+	help
+	  This enables the NAND flash controller driver for Samsung S5PV210
+	  SoCs (such as FriendlyARM Mini210s) using software BCH40/1KiB data
+	  ECC and BCH16 OOB tag ECC.
+
 endif # MTD_RAW_NAND

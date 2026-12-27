@@ -54,5 +54,6 @@ dtb-$(CONFIG_ARCH_S5PV210) += \
 	s5pv210-galaxys.dtb \
 	s5pv210-goni.dtb \
 	s5pv210-smdkc110.dtb \
+	s5pv210-mini210s.dtb \
 	s5pv210-smdkv210.dtb \
 	s5pv210-torbreck.dtb

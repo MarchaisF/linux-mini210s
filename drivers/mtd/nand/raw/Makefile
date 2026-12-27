@@ -71,3 +71,4 @@ nand-objs += nand_micron.o
 nand-objs += nand_sandisk.o
 nand-objs += nand_samsung.o
 nand-objs += nand_toshiba.o
+obj-$(CONFIG_MTD_NAND_S5PV210)		+= s5pv210_nand.o

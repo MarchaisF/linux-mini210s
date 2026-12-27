@@ -1414,4 +1414,11 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  To compile this driver as a module, choose M here: the
 	  module will be called himax_hx83112b.
 
+config TOUCHSCREEN_GOODIX_GT80X
+	tristate "Goodix GT80x (GT801) I2C touchscreen"
+	depends on I2C
+	help
+	  Say Y here if you have a FriendlyARM S700/S70 touchscreen using
+	  a Goodix GT80x (GT801) capacitive controller at I2C address 0x55.
+
 endif

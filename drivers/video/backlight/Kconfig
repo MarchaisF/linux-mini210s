@@ -529,6 +529,13 @@ config BACKLIGHT_LED
 	  If you have a LCD backlight adjustable by LED class driver, say Y
 	  to enable this driver.
 
+config BACKLIGHT_FRIENDLYARM_1WIRE
+	tristate "FriendlyARM 1-wire LCD Backlight Driver"
+	depends on GPIOLIB || COMPILE_TEST
+	help
+	  Say Y here to support the 9600 bps single-wire backlight protocol
+	  used on FriendlyARM LCD panels (S700, S70, H43, P43, etc.).
+
 endif # BACKLIGHT_CLASS_DEVICE
 
 endmenu
