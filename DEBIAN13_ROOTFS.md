@@ -1,0 +1,247 @@
+# Créer et déployer un rootfs Debian 13 (`trixie` `armhf`) sur FriendlyARM Mini210s
+
+*English version: [DEBIAN13_ROOTFS.en.md](./DEBIAN13_ROOTFS.en.md)*
+
+Ce guide explique étape par étape comment construire, empaqueter en **UBIFS**, flasher et finaliser un système **Debian GNU/Linux 13 (`trixie` `armhf`)** complet sur les **~3,9 Gio** de la NAND MLC BCH40 de la FriendlyARM Mini210s (avec [Barebox 2023.03.0](https://github.com/MarchaisF/barebox-mini210s) et [Linux 7.3.11](https://github.com/MarchaisF/linux-mini210s)).
+
+---
+
+## 1. Prérequis sur la machine Linux hôte (Debian / Ubuntu / WSL2)
+
+```bash
+sudo apt update
+sudo apt install debootstrap mtd-utils gcc-arm-linux-gnueabihf make curl
+```
+
+Créer un dossier de travail :
+```bash
+mkdir -p ~/mini210s-debian13
+cd ~/mini210s-debian13
+```
+
+---
+
+## 2. Étape 1 — Bootstrap Debian 13 `armhf` (`debootstrap --foreign`)
+
+L'option `--foreign` télécharge et extrait les paquets `armhf` sur l'hôte x86_64 **sans avoir besoin de QEMU** ; la configuration finale (`--second-stage`) s'exécutera nativement sur le Cortex-A8 de la Mini210s au premier démarrage.
+
+```bash
+sudo debootstrap \
+  --arch=armhf \
+  --foreign \
+  --include=systemd,systemd-sysv,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
+  trixie \
+  ./rootfs \
+  https://deb.debian.org/debian
+```
+
+---
+
+## 3. Étape 2 — Installer les modules noyau Linux 7.3.11 et le firmware Wi-Fi Marvell
+
+### 3.1. Compiler et installer les modules noyau (depuis l'arbre `linux-mini210s`)
+
+```bash
+cd /chemin/vers/linux-mini210s
+make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j$(nproc) modules
+sudo make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- \
+  INSTALL_MOD_PATH=~/mini210s-debian13/rootfs/usr \
+  INSTALL_MOD_STRIP=1 \
+  modules_install
+
+# IMPORTANT : supprimer les liens symboliques build/ et source/ qui pointent vers l'hôte
+# (sinon mkfs.ubifs risquerait d'embarquer des Go d'arbre de compilation !)
+sudo rm -f ~/mini210s-debian13/rootfs/usr/lib/modules/7.3.11/build \
+           ~/mini210s-debian13/rootfs/usr/lib/modules/7.3.11/source
+```
+
+### 3.2. Ajouter `firmware-libertas` (Wi-Fi SDIO Marvell `WM-G-MR-9`)
+
+```bash
+cd ~/mini210s-debian13
+# Télécharger le paquet firmware-libertas depuis non-free-firmware (ou apt download sur Debian)
+curl -fSL -o firmware-libertas.deb \
+  "$(curl -fsSL https://deb.debian.org/debian/dists/trixie/non-free-firmware/binary-all/Packages.gz \
+     | gzip -dc | awk '/^Package: firmware-libertas$/{f=1} f && /^Filename:/{print "https://deb.debian.org/debian/"$2; exit}')"
+sudo dpkg-deb -x firmware-libertas.deb ./rootfs
+```
+
+---
+
+## 4. Étape 3 — Configurer le système et le script de premier démarrage
+
+### 4.1. Hostname, `fstab`, dépôts `apt` et réseau DHCP (`eth0`)
+
+```bash
+cd ~/mini210s-debian13
+
+echo "mini210s" | sudo tee ./rootfs/etc/hostname
+
+sudo tee ./rootfs/etc/hosts <<'EOF'
+127.0.0.1	localhost
+127.0.1.1	mini210s
+EOF
+
+sudo tee ./rootfs/etc/fstab <<'EOF'
+ubi0:rootfs	/	ubifs	defaults,noatime	0	0
+tmpfs		/tmp	tmpfs	defaults,nosuid,nodev	0	0
+EOF
+
+sudo tee ./rootfs/etc/apt/sources.list <<'EOF'
+deb http://deb.debian.org/debian trixie main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian trixie-updates main contrib non-free non-free-firmware
+deb http://deb.debian.org/debian-security trixie-security main contrib non-free non-free-firmware
+EOF
+
+sudo mkdir -p ./rootfs/etc/systemd/network
+sudo tee ./rootfs/etc/systemd/network/10-eth0.network <<'EOF'
+[Match]
+Name=eth0
+
+[Network]
+DHCP=yes
+EOF
+```
+
+### 4.2. Script de premier démarrage (`/usr/local/sbin/mini210s-firstboot.sh`)
+
+Ce script exécute `debootstrap --second-stage` nativement sur la Mini210s, configure les locales françaises (`fr_FR.UTF-8`), le fuseau horaire, crée l'utilisateur `mini210s` (`sudo`), active SSH / `ttySAC0` / `systemd-networkd` puis passe la main à `systemd` :
+
+```bash
+sudo mkdir -p ./rootfs/usr/local/sbin
+sudo tee ./rootfs/usr/local/sbin/mini210s-firstboot.sh <<'EOF'
+#!/bin/sh
+set -e
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc 2>/dev/null || true
+mount -t sysfs sysfs /sys 2>/dev/null || true
+mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+mount -o remount,rw / 2>/dev/null || true
+
+if [ -x /debootstrap/debootstrap ]; then
+    /debootstrap/debootstrap --second-stage
+fi
+
+sed -i 's/^# *fr_FR.UTF-8/fr_FR.UTF-8/' /etc/locale.gen
+sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen
+locale-gen
+update-locale LANG=fr_FR.UTF-8
+ln -sf /usr/share/zoneinfo/Europe/Paris /etc/localtime
+
+echo "root:mini210s" | chpasswd
+if ! id mini210s >/dev/null 2>&1; then
+    useradd -m -s /bin/bash -G sudo,video,audio,input,dialout,netdev mini210s
+fi
+echo "mini210s:mini210s" | chpasswd
+
+systemctl enable systemd-networkd.service 2>/dev/null || true
+systemctl enable systemd-resolved.service 2>/dev/null || true
+systemctl enable ssh.service 2>/dev/null || true
+systemctl enable serial-getty@ttySAC0.service 2>/dev/null || true
+depmod -a 7.3.11 2>/dev/null || true
+sync
+exec /sbin/init
+EOF
+sudo chmod 0755 ./rootfs/usr/local/sbin/mini210s-firstboot.sh
+```
+
+### 4.3. Script d'installation des outils de développement et SDL2
+
+```bash
+sudo tee ./rootfs/usr/local/sbin/mini210s-install-dev.sh <<'EOF'
+#!/bin/sh
+set -e
+apt-get update
+apt-get install -y \
+    build-essential gcc g++ make git vim nano htop \
+    mtd-utils i2c-tools alsa-utils evtest fbset \
+    wpasupplicant iw wireless-tools \
+    libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev
+EOF
+sudo chmod 0755 ./rootfs/usr/local/sbin/mini210s-install-dev.sh
+```
+
+---
+
+## 5. Étape 4 — Générer l'image UBIFS (`debian13-mini210s-trixie.ubifs`)
+
+Les paramètres `mkfs.ubifs` doivent correspondre exactement à la géométrie de la NAND MLC BCH40 de la Mini210s :
+- `-m 8192` : taille d'une page (8 Kio)
+- `-e 1032192` : taille d'un LEB (1 Mio PEB − 2 pages d'en-tête UBI = 1 008 Kio)
+- `-c 3990` : nombre maximal de LEB (~3,9 Gio utilisables sur la partition `rootfs` de 4 080 Mio)
+- `-x lzo` : compression LZO rapide
+
+```bash
+sudo mkfs.ubifs \
+  -r ./rootfs \
+  -m 8192 \
+  -e 1032192 \
+  -c 3990 \
+  -x lzo \
+  -o debian13-mini210s-trixie.ubifs
+```
+
+L'image générée pèse environ **160–170 Mio**. Copier `debian13-mini210s-trixie.ubifs` à la racine d'une carte SD (FAT32).
+
+---
+
+## 6. Étape 5 — Flasher l'image et configurer le boot automatique dans Barebox
+
+Insérer la carte SD dans la Mini210s et ouvrir le prompt `barebox:/` (115200 bauds, 8N1) :
+
+```sh
+# 1. Monter la carte SD (détection auto + noms longs FAT actifs)
+mkdir /sd
+mount /dev/disk0.0 /sd
+
+# 2. Attacher UBI et créer un volume 'rootfs' occupant tout l'espace (~3,9 Gio)
+ubiattach /dev/nand0.rootfs
+ubirmvol /dev/nand0.rootfs.ubi rootfs       # si un ancien volume existe
+ubimkvol /dev/nand0.rootfs.ubi rootfs 0
+
+# 3. Flasher l'image UBIFS (~10-15 min en BCH40 logiciel)
+ubiupdatevol /dev/nand0.rootfs.ubi.rootfs /sd/debian13-mini210s-trixie.ubifs
+
+# 4. Configurer et sauvegarder le boot automatique dans /dev/env0
+echo -o /env/bin/boot "#!/bin/sh"
+echo -a /env/bin/boot "nand -a /dev/nand0.dtb"
+echo -a /env/bin/boot "global.bootm.boot_atag=0"
+echo -a /env/bin/boot 'bootargs="console=tty0 console=ttySAC0,115200 ubi.mtd=4 root=ubi0:rootfs rootfstype=ubifs rw"'
+echo -a /env/bin/boot "bootm -o /dev/nand0.dtb.bb /dev/nand0.kernel.bb"
+saveenv
+```
+
+---
+
+## 7. Étape 6 — Premier démarrage (`--second-stage`) et finition
+
+1. Taper `reset` dans Barebox et appuyer sur une touche pour interrompre le compte à rebours **une seule fois**.
+2. Lancer le premier démarrage avec `init=/usr/local/sbin/mini210s-firstboot.sh` :
+   ```sh
+   nand -a /dev/nand0.dtb
+   global.bootm.boot_atag=0
+   bootargs="console=tty0 console=ttySAC0,115200 ubi.mtd=4 root=ubi0:rootfs rootfstype=ubifs rw init=/usr/local/sbin/mini210s-firstboot.sh"
+   bootm -o /dev/nand0.dtb.bb /dev/nand0.kernel.bb
+   ```
+3. Après quelques minutes (`debootstrap --second-stage` + `locale-gen`), `systemd` démarre et affiche **`mini210s login:`**.
+4. Se connecter avec **`mini210s` / `mini210s`** (ou `root` / `mini210s`), changer les mots de passe (`passwd`), puis une fois la carte reliée en Ethernet :
+   ```bash
+   sudo /usr/local/sbin/mini210s-install-dev.sh
+   ```
+
+Aux redémarrages suivants, Barebox démarrera **automatiquement** Debian 13 sur les ~3,9 Gio de NAND !
+
+---
+
+## 8. Bonus : mettre à jour le noyau ou le DTB directement depuis Debian (sans carte SD)
+
+```bash
+# Depuis votre PC :
+scp zImage-mini210s-7.3.11 s5pv210-mini210s-7.3.11.dtb mini210s@<IP>:/tmp/
+
+# Sur la Mini210s :
+sudo flash_erase /dev/mtd3 0 0 && sudo nandwrite -p /dev/mtd3 /tmp/s5pv210-mini210s-7.3.11.dtb
+sudo flash_erase /dev/mtd2 0 0 && sudo nandwrite -p /dev/mtd2 /tmp/zImage-mini210s-7.3.11
+sudo reboot
+```
+*(Ne jamais écrire `/dev/mtd0` avec `nandwrite` : le bootloader PEB 0 utilise le format iROM Samsung et doit toujours être mis à jour via `barebox_update -t s5pv210-nand` dans Barebox.)*
