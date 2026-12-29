@@ -70,6 +70,8 @@ echo "mini210s:mini210s" | chpasswd
 echo "[4/5] Enabling serial console (ttySAC0), systemd-networkd, and SSH..."
 systemctl enable systemd-networkd.service 2>/dev/null || true
 systemctl enable systemd-resolved.service 2>/dev/null || true
+systemctl enable systemd-timesyncd.service 2>/dev/null || true
+ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf
 systemctl enable ssh.service 2>/dev/null || true
 systemctl enable serial-getty@ttySAC0.service 2>/dev/null || true
 depmod -a "$(uname -r)" 2>/dev/null || depmod -a 2>/dev/null || true

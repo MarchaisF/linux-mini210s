@@ -49,7 +49,7 @@ L'option `--foreign` télécharge et extrait les paquets `armhf` sur l'hôte x86
 sudo debootstrap \
   --arch=armhf \
   --foreign \
-  --include=systemd,systemd-sysv,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
+  --include=systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,wpasupplicant,wireless-regdb,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
   trixie \
   ./rootfs \
   https://deb.debian.org/debian

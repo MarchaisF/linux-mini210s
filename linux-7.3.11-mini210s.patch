@@ -100,7 +100,7 @@
 +
 +	ethernet@88001000 {
 +		compatible = "davicom,dm9000";
-+		reg = <0x88001000 0x4>, <0x8800400c 0x4>;
++		reg = <0x88001000 0x2>, <0x8800400c 0x2>;
 +		interrupt-parent = <&gph0>;
 +		interrupts = <7 IRQ_TYPE_LEVEL_HIGH>;
 +		davicom,no-eeprom;
@@ -322,14 +322,17 @@
 +
 +&i2c2 {
 +	status = "okay";
++	samsung,i2c-sda-delay = <100>;
++	samsung,i2c-max-bus-freq = <50000>;
 +
 +	touchscreen@55 {
 +		compatible = "goodix,gt80x";
 +		reg = <0x55>;
 +		interrupt-parent = <&gph1>;
 +		interrupts = <6 IRQ_TYPE_EDGE_FALLING>;
-+		touchscreen-size-x = <800>;
-+		touchscreen-size-y = <480>;
++		touchscreen-size-x = <480>;
++		touchscreen-size-y = <800>;
++		touchscreen-inverted-y;
 +		touchscreen-swapped-x-y;
 +	};
 +};
