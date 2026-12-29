@@ -21,7 +21,27 @@ cd ~/mini210s-debian13
 
 ---
 
-## 2. Étape 1 — Bootstrap Debian 13 `armhf` (`debootstrap --foreign`)
+## 2. Méthode automatisée (recommandée)
+
+Ce dépôt inclut dans [`scripts/mini210s/`](./scripts/mini210s/) trois scripts permettant de générer l'image UBIFS complète en une seule commande et d'exécuter automatiquement le second stage au **premier démarrage uniquement** (sans modifier `bootargs`) :
+
+- [`scripts/mini210s/mini210s-first-stage.sh`](./scripts/mini210s/mini210s-first-stage.sh) : exécute `debootstrap --foreign`, compile et installe les modules noyau, ajoute `firmware-libertas`, configure `hostname`, `fstab`, `apt` et DHCP sur `eth0`, installe les scripts cible, arme le hook one-shot `/usr/sbin/init` → `mini210s-firstboot.sh` et génère `debian13-mini210s-trixie.ubifs`.
+- [`scripts/mini210s/mini210s-firstboot.sh`](./scripts/mini210s/mini210s-firstboot.sh) : lancé automatiquement en PID 1 au **premier démarrage uniquement**, désarme son hook `/usr/sbin/init`, exécute `debootstrap --second-stage`, configure les locales (`fr_FR.UTF-8`), les utilisateurs et services puis passe la main à `systemd`.
+- [`scripts/mini210s/mini210s-install-dev.sh`](./scripts/mini210s/mini210s-install-dev.sh) : installe la chaîne de développement (`gcc`, `g++`, `make`, `git`, `mtd-utils`, Wi-Fi, `SDL2`) sur la Mini210s.
+
+Depuis la racine du dépôt `linux-mini210s` :
+```bash
+sudo ./scripts/mini210s/mini210s-first-stage.sh --work-dir ~/mini210s-debian13
+```
+*(Optionnel : `--mini210s-test /chemin/vers/mini210s-test` pour embarquer l'outil de test matériel, `--help` pour toutes les options.)*
+
+Une fois `~/mini210s-debian13/debian13-mini210s-trixie.ubifs` généré, passer directement à l'[Étape 5 (flash dans Barebox)](#6-étape-5--flasher-limage-et-configurer-le-boot-automatique-dans-barebox) — il n'est plus nécessaire de passer `init=/usr/local/sbin/mini210s-firstboot.sh` au noyau.
+
+---
+
+## 3. Méthode manuelle détaillée
+
+### 3.1. Étape 1 — Bootstrap Debian 13 `armhf` (`debootstrap --foreign`)
 
 L'option `--foreign` télécharge et extrait les paquets `armhf` sur l'hôte x86_64 **sans avoir besoin de QEMU** ; la configuration finale (`--second-stage`) s'exécutera nativement sur le Cortex-A8 de la Mini210s au premier démarrage.
 

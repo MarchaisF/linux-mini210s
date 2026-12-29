@@ -21,7 +21,27 @@ cd ~/mini210s-debian13
 
 ---
 
-## 2. Step 1 — Bootstrap Debian 13 `armhf` (`debootstrap --foreign`)
+## 2. Automated Build (Recommended)
+
+This repository provides three scripts under [`scripts/mini210s/`](./scripts/mini210s/) to build the complete UBIFS image in a single command and run second-stage setup automatically on **first boot only** (with no manual `init=` kernel argument):
+
+- [`scripts/mini210s/mini210s-first-stage.sh`](./scripts/mini210s/mini210s-first-stage.sh): runs `debootstrap --foreign`, builds and installs kernel modules, extracts `firmware-libertas`, configures `hostname`, `fstab`, APT sources, and `eth0` DHCP, installs the target helper scripts, arms the one-shot `/usr/sbin/init` → `mini210s-firstboot.sh` hook, and generates `debian13-mini210s-trixie.ubifs`.
+- [`scripts/mini210s/mini210s-firstboot.sh`](./scripts/mini210s/mini210s-firstboot.sh): runs automatically as PID 1 on **first boot only**, disarms its `/usr/sbin/init` hook, executes `debootstrap --second-stage`, configures locales (`fr_FR.UTF-8`), users, and services, then hands over to `systemd`.
+- [`scripts/mini210s/mini210s-install-dev.sh`](./scripts/mini210s/mini210s-install-dev.sh): installs the C/C++ development toolchain (`gcc`, `g++`, `make`, `git`, `mtd-utils`, Wi-Fi tools, `SDL2`) on the Mini210s.
+
+From the root of the `linux-mini210s` repository:
+```bash
+sudo ./scripts/mini210s/mini210s-first-stage.sh --work-dir ~/mini210s-debian13
+```
+*(Optional: `--mini210s-test /path/to/mini210s-test` to embed the hardware test tool, `--help` for all options.)*
+
+Once `~/mini210s-debian13/debian13-mini210s-trixie.ubifs` is built, jump straight to [Step 5 (Flashing in Barebox)](#6-step-5--flash-the-image-and-configure-autoboot-in-barebox) — no manual `init=/usr/local/sbin/mini210s-firstboot.sh` boot argument is needed.
+
+---
+
+## 3. Manual Step-by-Step Reference
+
+### 3.1. Step 1 — Bootstrap Debian 13 `armhf` (`debootstrap --foreign`)
 
 Using `--foreign` downloads and unpacks all `armhf` packages on an x86_64 host **without requiring QEMU**; final package configuration (`--second-stage`) runs natively on the Mini210s Cortex-A8 on first boot.
 
