@@ -264,3 +264,39 @@ sudo flash_erase /dev/mtd2 0 0 && sudo nandwrite -p /dev/mtd2 /tmp/zImage-mini21
 sudo reboot
 ```
 *(Never write `/dev/mtd0` with `nandwrite`: PEB 0 uses the Samsung iROM format and must always be updated via `barebox_update -t s5pv210-nand` inside Barebox.)*
+
+---
+
+## 9. HDMI Output & Dual-Display Setup (S700 LCD + HDMI)
+
+On Linux 7.3.11 (`exynos-drm`), the Mini210s exposes two independent display pipelines: the **S700 LCD** (`DPI-1`, `800×480`) and **HDMI** (`HDMI-A-1`, up to `1920×1080@60 Hz`).
+
+### Default Framebuffer (`/dev/fb0`) Behavior
+When both the S700 LCD and an HDMI monitor are connected, DRM framebuffer emulation (`drm_fbdev_dma`) creates a single **cloned** `/dev/fb0` sized to the **lowest common resolution (`800×480`)**:
+- The S700 LCD displays `/dev/fb0` (bootlog, `fbcon` console, `fbdev` dashboards) full screen at `800×480`.
+- The HDMI monitor receives a native `1920×1080@60 Hz` signal with `/dev/fb0` rendered in the **top-left `800×480` quadrant** and black outside. This is expected behavior.
+
+### Forcing Full-Screen HDMI or Custom Resolutions via `bootargs`
+Connectors and resolutions can be controlled directly in Barebox `bootargs` (`/env/bin/boot`) using the kernel `video=` parameter:
+
+| `video=` parameter in `bootargs` | Effect |
+| --- | --- |
+| `video=DPI-1:d` | Disables the S700 LCD so `/dev/fb0` (bootlog & console) switches to **full-screen `1920×1080`** on HDMI (or the monitor's preferred EDID mode) |
+| `video=DPI-1:d video=HDMI-A-1:1280x720@60` | HDMI-only full-screen **720p60** |
+| `video=DPI-1:d video=HDMI-A-1:1920x1080@50` | HDMI-only full-screen **1080p50** |
+| `video=DPI-1:d video=HDMI-A-1:720x576@50` | HDMI-only **576p50** (PAL) |
+| `video=DPI-1:d video=HDMI-A-1:720x480@60` | HDMI-only **480p60** (NTSC) |
+| `video=HDMI-A-1:d` | Disables HDMI output (S700 LCD only) |
+
+### Independent Dual-Display Mode (DRM/KMS)
+Beyond `/dev/fb0`, any **DRM/KMS** application (`modetest`, `SDL2` with `SDL_VIDEODRIVER=kmsdrm`, `Weston`, `Xorg`, or a custom DRM app) drives the **LCD CRTC (`800×480`)** and the **HDMI CRTC (`1920×1080`)** independently. You can display **two completely different outputs simultaneously** — for example, a touch dashboard on the S700 LCD alongside a Full HD `1920×1080` display on HDMI.
+
+Quick full-screen `1920×1080@60 Hz` test on HDMI:
+```bash
+# List available connectors and CRTCs
+modetest -M exynos -c
+
+# Display full-screen 1080p60 color bars on HDMI-A-1 (adjust IDs if needed)
+sudo modetest -M exynos -s 77@75:1920x1080
+```
+

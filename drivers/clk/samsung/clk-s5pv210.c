@@ -237,8 +237,8 @@ static const char *const mout_dac_p[] __initconst = {
 };
 
 static const char *const mout_hdmi_p[] __initconst = {
-	"sclk_hdmiphy",
-	"dout_tblk"
+	"dout_tblk",
+	"sclk_hdmiphy"
 };
 
 static const char *const mout_mixer_p[] __initconst = {
