@@ -171,6 +171,9 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRV_PTR(mixer_driver, CONFIG_DRM_EXYNOS_MIXER),
 		DRM_COMPONENT_DRIVER
 	}, {
+		DRV_PTR(s5pv210_mixer_driver, CONFIG_DRM_EXYNOS_S5PV210_MIXER),
+		DRM_COMPONENT_DRIVER
+	}, {
 		DRV_PTR(dp_driver, CONFIG_DRM_EXYNOS_DP),
 		DRM_COMPONENT_DRIVER
 	}, {
@@ -181,6 +184,9 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRM_COMPONENT_DRIVER
 	}, {
 		DRV_PTR(hdmi_driver, CONFIG_DRM_EXYNOS_HDMI),
+		DRM_COMPONENT_DRIVER
+	}, {
+		DRV_PTR(s5pv210_hdmi_driver, CONFIG_DRM_EXYNOS_S5PV210_HDMI),
 		DRM_COMPONENT_DRIVER
 	}, {
 		DRV_PTR(vidi_driver, CONFIG_DRM_EXYNOS_VIDI),

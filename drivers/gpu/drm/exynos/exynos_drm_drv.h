@@ -252,6 +252,8 @@ extern struct platform_driver decon_driver;
 extern struct platform_driver dp_driver;
 extern struct platform_driver dsi_driver;
 extern struct platform_driver mixer_driver;
+extern struct platform_driver s5pv210_mixer_driver;
+extern struct platform_driver s5pv210_hdmi_driver;
 extern struct platform_driver hdmi_driver;
 extern struct platform_driver vidi_driver;
 extern struct platform_driver g2d_driver;

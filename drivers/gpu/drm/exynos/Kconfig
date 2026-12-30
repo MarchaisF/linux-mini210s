@@ -79,6 +79,19 @@ config DRM_EXYNOS_DP
 	help
 	  This enables support for DP device.
 
+config DRM_EXYNOS_S5PV210_MIXER
+	bool "S5PV210 Mixer"
+	depends on DRM_EXYNOS && !DRM_EXYNOS_MIXER
+	help
+	  Choose this option to use the dedicated S5PV210 Mixer driver for HDMI output.
+
+config DRM_EXYNOS_S5PV210_HDMI
+	bool "S5PV210 HDMI"
+	depends on DRM_EXYNOS_S5PV210_MIXER && !DRM_EXYNOS_HDMI
+	select CEC_CORE if CEC_NOTIFIER
+	help
+	  Choose this option to use the dedicated S5PV210 HDMI v1.3 driver.
+
 config DRM_EXYNOS_HDMI
 	bool "HDMI"
 	depends on DRM_EXYNOS_MIXER || DRM_EXYNOS5433_DECON
