@@ -49,7 +49,8 @@ L'option `--foreign` télécharge et extrait les paquets `armhf` sur l'hôte x86
 sudo debootstrap \
   --arch=armhf \
   --foreign \
-  --include=systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,wpasupplicant,wireless-regdb,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
+  --components=main,non-free-firmware \
+  --include=systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,wpasupplicant,wireless-regdb,firmware-samsung,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
   trixie \
   ./rootfs \
   https://deb.debian.org/debian
@@ -319,5 +320,6 @@ Pour préserver la RAM sur les 512 Mio de la Mini210s, `arch/arm/boot/dts/samsun
 Ce budget suffit pour du décodage 720p/1080p mono-flux. Si vous lisez des flux H.264 1080p lourds (beaucoup d'images de référence) ou faites de l'encodage + décodage simultanés, **comment détecter un manque de mémoire MFC** :
 - Surveiller `dmesg | grep s5p-mfc` : l'apparition de messages `dma_alloc_coherent ... failed`, `Not enough memory` ou d'erreurs `-ENOMEM` à l'ouverture d'un flux indique que `mfc_left` est trop petit.
 - Pour l'augmenter : éditer `size = <0x1000000>;` dans le nœud `region-mfc-left` de `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` (par exemple jusqu'à `0x2400000` = **36 Mio**, valeur du `exynos-mfc-reserved-memory.dtsi` upstream), recompiler `samsung/s5pv210-mini210s.dtb`, et le reflasher sur `/dev/mtd3`.
+- **Pour récupérer les 24 Mio de RAM** (si vous n'utilisez pas le décodage/encodage vidéo matériel MFC) : désactiver le module dans `menuconfig` ne suffit **pas**, car la réservation `no-map` est effectuée très tôt au démarrage par le Device Tree. Il faut ajouter `status = "disabled";` dans `region-mfc-left`, `region-mfc-right` et `&mfc` dans `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` (ou commenter ces blocs), puis recompiler et reflasher uniquement le DTB sur `/dev/mtd3` (pas besoin de recompiler `zImage`).
 
 

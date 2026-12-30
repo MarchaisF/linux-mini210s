@@ -49,7 +49,8 @@ Using `--foreign` downloads and unpacks all `armhf` packages on an x86_64 host *
 sudo debootstrap \
   --arch=armhf \
   --foreign \
-  --include=systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,wpasupplicant,wireless-regdb,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
+  --components=main,non-free-firmware \
+  --include=systemd,systemd-sysv,systemd-resolved,systemd-timesyncd,dbus,apt,sudo,openssh-server,locales,tzdata,iproute2,dhcpcd-base,wpasupplicant,wireless-regdb,firmware-samsung,nano,vim-tiny,mtd-utils,ca-certificates,wget,curl,kmod,procps \
   trixie \
   ./rootfs \
   https://deb.debian.org/debian
@@ -318,5 +319,6 @@ To keep plenty of RAM free on the 512 MiB Mini210s, `arch/arm/boot/dts/samsung/s
 This is enough for single-stream 720p/1080p decoding. For heavy 1080p H.264 streams (high DPB / many reference frames) or concurrent encode+decode, **how to detect if more memory is needed**:
 - Check `dmesg | grep s5p-mfc`: messages such as `dma_alloc_coherent ... failed`, `Not enough memory`, or `-ENOMEM` when starting playback indicate that `mfc_left` needs to be enlarged.
 - To increase it: raise `size = <0x1000000>;` in `region-mfc-left` inside `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` (up to `0x2400000` = **36 MiB**, matching upstream `exynos-mfc-reserved-memory.dtsi`), rebuild `samsung/s5pv210-mini210s.dtb`, and flash it to `/dev/mtd3`.
+- **To reclaim the 24 MiB of RAM** (if you do not use hardware MFC video decoding/encoding): disabling the driver in `menuconfig` is **not** enough, because the `no-map` reservation happens early at boot from the Device Tree. Add `status = "disabled";` to `region-mfc-left`, `region-mfc-right`, and `&mfc` in `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` (or remove/comment those blocks), then rebuild and reflash only the DTB to `/dev/mtd3` (no kernel rebuild required).
 
 
