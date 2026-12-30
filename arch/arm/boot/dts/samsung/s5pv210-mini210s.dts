@@ -65,6 +65,37 @@
 		reg = <0x20000000 0x20000000>;
 	};
 
+	/*
+	 * Dedicated DMA memory pools for S5PV210 MFC v5 hardware video codec
+	 * (Port A = mfc_left 16 MiB, Port B = mfc_right 8 MiB => 24 MiB total).
+	 * This conservative 24 MiB budget covers 720p/1080p single-stream
+	 * decoding while preserving RAM on the 512 MiB board.
+	 *
+	 * If you see "dma_alloc_coherent failed" or "-ENOMEM" from s5p-mfc in
+	 * dmesg (e.g. heavy 1080p H.264 streams with many reference frames or
+	 * simultaneous encode+decode), increase mfc_left up to 0x2400000 (36 MiB)
+	 * and rebuild s5pv210-mini210s.dtb.
+	 */
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		mfc_left: region-mfc-left {
+			compatible = "shared-dma-pool";
+			no-map;
+			size = <0x1000000>;	/* 16 MiB (increase up to 0x2400000 if needed) */
+			alignment = <0x100000>;
+		};
+
+		mfc_right: region-mfc-right {
+			compatible = "shared-dma-pool";
+			no-map;
+			size = <0x800000>;	/* 8 MiB */
+			alignment = <0x100000>;
+		};
+	};
+
 	pmic_ap_clk: clock-0 {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -484,4 +515,9 @@
 		status = "okay";
 	};
 };
+};
+
+&mfc {
+	memory-region = <&mfc_left>, <&mfc_right>;
+	status = "okay";
 };

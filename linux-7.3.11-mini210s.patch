@@ -1,3 +1,4 @@
+diff --git a/arch/arm/boot/dts/samsung/Makefile b/arch/arm/boot/dts/samsung/Makefile
 --- a/arch/arm/boot/dts/samsung/Makefile
 +++ b/arch/arm/boot/dts/samsung/Makefile
 @@ -54,5 +54,6 @@
@@ -7,9 +8,10 @@
 +	s5pv210-mini210s.dtb \
  	s5pv210-smdkv210.dtb \
  	s5pv210-torbreck.dtb
+diff --git a/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts b/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts
 --- /dev/null
 +++ b/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,523 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * FriendlyARM Mini210s (Samsung S5PV210) Device Tree Source
@@ -75,6 +77,37 @@
 +	memory@20000000 {
 +		device_type = "memory";
 +		reg = <0x20000000 0x20000000>;
++	};
++
++	/*
++	 * Dedicated DMA memory pools for S5PV210 MFC v5 hardware video codec
++	 * (Port A = mfc_left 16 MiB, Port B = mfc_right 8 MiB => 24 MiB total).
++	 * This conservative 24 MiB budget covers 720p/1080p single-stream
++	 * decoding while preserving RAM on the 512 MiB board.
++	 *
++	 * If you see "dma_alloc_coherent failed" or "-ENOMEM" from s5p-mfc in
++	 * dmesg (e.g. heavy 1080p H.264 streams with many reference frames or
++	 * simultaneous encode+decode), increase mfc_left up to 0x2400000 (36 MiB)
++	 * and rebuild s5pv210-mini210s.dtb.
++	 */
++	reserved-memory {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		ranges;
++
++		mfc_left: region-mfc-left {
++			compatible = "shared-dma-pool";
++			no-map;
++			size = <0x1000000>;	/* 16 MiB (increase up to 0x2400000 if needed) */
++			alignment = <0x100000>;
++		};
++
++		mfc_right: region-mfc-right {
++			compatible = "shared-dma-pool";
++			no-map;
++			size = <0x800000>;	/* 8 MiB */
++			alignment = <0x100000>;
++		};
 +	};
 +
 +	pmic_ap_clk: clock-0 {
@@ -290,6 +323,8 @@
 +
 +&i2c0 {
 +	status = "okay";
++	samsung,i2c-sda-delay = <100>;
++	samsung,i2c-max-bus-freq = <50000>;
 +
 +	eeprom@50 {
 +		compatible = "atmel,24c08";
@@ -307,6 +342,25 @@
 +		AVDD-supply = <&vcc_3v3>;
 +		SPKVDD1-supply = <&dc5v_reg>;
 +		SPKVDD2-supply = <&dc5v_reg>;
++	};
++
++	ov9650: ov9650@30 {
++		compatible = "ovti,ov9650";
++		reg = <0x30>;
++		clocks = <&camera 0>;
++		clock-names = "xvclk";
++		clock-frequency = <24000000>;
++		powerdown-gpios = <&gpj2 4 GPIO_ACTIVE_LOW>;
++
++		port {
++			ov9650_ep: endpoint {
++				remote-endpoint = <&fimc0_ep>;
++				bus-width = <8>;
++				hsync-active = <1>;
++				vsync-active = <1>;
++				pclk-sample = <1>;
++			};
++		};
 +	};
 +};
 +
@@ -385,9 +439,106 @@
 +	vdd-supply = <&vcc_3v3>;
 +	status = "okay";
 +};
++
++&camera {
++	pinctrl-0 = <&cam_port_a_io &cam_port_a_clk_active>;
++	pinctrl-1 = <&cam_port_a_io &cam_port_a_clk_idle>;
++	pinctrl-names = "default", "idle";
++	status = "okay";
++
++	parallel-ports {
++		#address-cells = <1>;
++		#size-cells = <0>;
++
++		port@1 {
++			reg = <1>;
++			fimc0_ep: endpoint {
++				remote-endpoint = <&ov9650_ep>;
++				bus-width = <8>;
++				hsync-active = <1>;
++				vsync-active = <1>;
++				pclk-sample = <1>;
++			};
++		};
++	};
++};
++
++&fimc0 {
++	status = "okay";
++};
++
++&i2c1 {
++	/* HDMI DDC bus */
++	samsung,i2c-sda-delay = <100>;
++	samsung,i2c-max-bus-freq = <100000>;
++	status = "okay";
++};
++
++/ {
++	soc {
++	i2c_hdmiphy: i2c@fa900000 {
++		compatible = "samsung,s3c2440-hdmiphy-i2c";
++		reg = <0xfa900000 0x1000>;
++		interrupt-parent = <&vic1>;
++		interrupts = <20>;
++		clocks = <&clocks CLK_I2C_HDMI_PHY>;
++		clock-names = "i2c";
++		#address-cells = <1>;
++		#size-cells = <0>;
++		status = "okay";
++
++		hdmiphy: hdmiphy@38 {
++			compatible = "samsung,exynos4210-hdmiphy";
++			reg = <0x38>;
++		};
++	};
++
++	mixer: mixer@f9200000 {
++		compatible = "samsung,s5pv210-mixer";
++		reg = <0xf9200000 0x10000>, <0xf9100000 0x10000>;
++		interrupt-parent = <&vic2>;
++		interrupts = <11>;
++		clocks = <&clocks CLK_MIXER>, <&clocks CLK_VP>,
++			 <&clocks CLK_HDMI>, <&clocks SCLK_HDMI>,
++			 <&clocks SCLK_MIXER>, <&clocks MOUT_MIXER>;
++		clock-names = "mixer", "vp", "hdmi", "sclk_hdmi",
++			      "sclk_mixer", "mout_mixer";
++		samsung,pmu-syscon = <&pmu_syscon>;
++		status = "okay";
++	};
++
++	hdmi: hdmi@fa100000 {
++		compatible = "samsung,s5pv210-hdmi";
++		reg = <0xfa100000 0x100000>;
++		interrupt-parent = <&vic2>;
++		interrupts = <12>;
++		clocks = <&clocks CLK_HDMI>, <&clocks SCLK_HDMI>,
++			 <&clocks DOUT_TBLK>, <&clocks SCLK_HDMIPHY>,
++			 <&clocks MOUT_HDMI>, <&clocks MOUT_MIXER>,
++			 <&clocks MOUT_DAC>;
++		clock-names = "hdmi", "sclk_hdmi", "sclk_pixel",
++			      "sclk_hdmiphy", "mout_hdmi", "mout_mixer",
++			      "mout_dac";
++		ddc = <&i2c1>;
++		phy = <&hdmiphy>;
++		samsung,syscon-phandle = <&pmu_syscon>;
++		hpd-gpios = <&gph1 5 GPIO_ACTIVE_HIGH>;
++		vdd-supply = <&vcc_3v3>;
++		vdd_osc-supply = <&vcc_3v3>;
++		vdd_pll-supply = <&vcc_3v3>;
++		status = "okay";
++	};
++};
++};
++
++&mfc {
++	memory-region = <&mfc_left>, <&mfc_right>;
++	status = "okay";
++};
+diff --git a/arch/arm/configs/mini210s_defconfig b/arch/arm/configs/mini210s_defconfig
 --- /dev/null
 +++ b/arch/arm/configs/mini210s_defconfig
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,194 @@
 +CONFIG_SYSVIPC=y
 +CONFIG_NO_HZ_IDLE=y
 +CONFIG_HIGH_RES_TIMERS=y
@@ -413,6 +564,7 @@
 +CONFIG_PARTITION_ADVANCED=y
 +CONFIG_BSD_DISKLABEL=y
 +CONFIG_SOLARIS_X86_PARTITION=y
++CONFIG_CMA=y
 +CONFIG_NET=y
 +CONFIG_PACKET=y
 +CONFIG_UNIX=y
@@ -484,11 +636,25 @@
 +CONFIG_REGULATOR_MAX8998=y
 +CONFIG_MEDIA_SUPPORT=m
 +CONFIG_MEDIA_CAMERA_SUPPORT=y
++CONFIG_MEDIA_PLATFORM_SUPPORT=y
++CONFIG_MEDIA_USB_SUPPORT=y
++CONFIG_USB_VIDEO_CLASS=m
++CONFIG_V4L_PLATFORM_DRIVERS=y
++CONFIG_V4L_MEM2MEM_DRIVERS=y
++CONFIG_VIDEO_SAMSUNG_EXYNOS4_IS=m
++CONFIG_VIDEO_S5P_FIMC=m
++CONFIG_VIDEO_S5P_MIPI_CSIS=m
++CONFIG_VIDEO_SAMSUNG_S5P_G2D=m
++CONFIG_VIDEO_SAMSUNG_S5P_JPEG=m
++CONFIG_VIDEO_SAMSUNG_S5P_MFC=m
++CONFIG_VIDEO_OV9650=m
 +CONFIG_DRM=y
 +CONFIG_DRM_FBDEV_EMULATION=y
 +CONFIG_DRM_EXYNOS=y
 +CONFIG_DRM_EXYNOS_FIMD=y
 +CONFIG_DRM_EXYNOS_DPI=y
++CONFIG_DRM_EXYNOS_S5PV210_MIXER=y
++CONFIG_DRM_EXYNOS_S5PV210_HDMI=y
 +CONFIG_DRM_EXYNOS_ROTATOR=y
 +CONFIG_DRM_PANEL_SIMPLE=y
 +CONFIG_FB_DEVICE=y
@@ -554,6 +720,8 @@
 +CONFIG_NLS_ASCII=y
 +CONFIG_NLS_ISO8859_1=y
 +CONFIG_NLS_UTF8=y
++CONFIG_DMA_CMA=y
++CONFIG_CMA_SIZE_MBYTES=32
 +CONFIG_DEBUG_KERNEL=y
 +CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT=y
 +CONFIG_MAGIC_SYSRQ=y
@@ -565,8 +733,20 @@
 +CONFIG_DEBUG_USER=y
 +CONFIG_DEBUG_LL=y
 +CONFIG_EARLY_PRINTK=y
+diff --git a/drivers/clk/samsung/clk-s5pv210.c b/drivers/clk/samsung/clk-s5pv210.c
 --- a/drivers/clk/samsung/clk-s5pv210.c
 +++ b/drivers/clk/samsung/clk-s5pv210.c
+@@ -237,8 +237,8 @@
+ };
+ 
+ static const char *const mout_hdmi_p[] __initconst = {
+-	"sclk_hdmiphy",
+-	"dout_tblk"
++	"dout_tblk",
++	"sclk_hdmiphy"
+ };
+ 
+ static const char *const mout_mixer_p[] __initconst = {
 @@ -550,8 +550,8 @@
  	GATE(CLK_PDMA0, "pdma0", "dout_hclkp", CLK_GATE_IP0, 3, 0, 0),
  	GATE(CLK_MDMA, "mdma", "dout_hclkd", CLK_GATE_IP0, 2, 0, 0),
@@ -578,244 +758,3630 @@
  	GATE(CLK_USB_OTG, "usb_otg", "dout_hclkp", CLK_GATE_IP1, 16, 0, 0),
  	GATE(CLK_TVENC, "tvenc", "dout_hclkd", CLK_GATE_IP1, 10, 0, 0),
  	GATE(CLK_MIXER, "mixer", "dout_hclkd", CLK_GATE_IP1, 9, 0, 0),
---- a/drivers/input/touchscreen/Kconfig
-+++ b/drivers/input/touchscreen/Kconfig
-@@ -1414,4 +1414,11 @@
- 	  To compile this driver as a module, choose M here: the
- 	  module will be called himax_hx83112b.
+diff --git a/drivers/gpu/drm/exynos/Kconfig b/drivers/gpu/drm/exynos/Kconfig
+--- a/drivers/gpu/drm/exynos/Kconfig
++++ b/drivers/gpu/drm/exynos/Kconfig
+@@ -79,6 +79,19 @@
+ 	help
+ 	  This enables support for DP device.
  
-+config TOUCHSCREEN_GOODIX_GT80X
-+	tristate "Goodix GT80x (GT801) I2C touchscreen"
-+	depends on I2C
++config DRM_EXYNOS_S5PV210_MIXER
++	bool "S5PV210 Mixer"
++	depends on DRM_EXYNOS && !DRM_EXYNOS_MIXER
 +	help
-+	  Say Y here if you have a FriendlyARM S700/S70 touchscreen using
-+	  a Goodix GT80x (GT801) capacitive controller at I2C address 0x55.
++	  Choose this option to use the dedicated S5PV210 Mixer driver for HDMI output.
 +
- endif
---- a/drivers/input/touchscreen/Makefile
-+++ b/drivers/input/touchscreen/Makefile
-@@ -119,3 +119,4 @@
- obj-$(CONFIG_TOUCHSCREEN_IQS7211)	+= iqs7211.o
- obj-$(CONFIG_TOUCHSCREEN_ZINITIX)	+= zinitix.o
- obj-$(CONFIG_TOUCHSCREEN_HIMAX_HX83112B)	+= himax_hx83112b.o
-+obj-$(CONFIG_TOUCHSCREEN_GOODIX_GT80X)	+= goodix_gt80x.o
++config DRM_EXYNOS_S5PV210_HDMI
++	bool "S5PV210 HDMI"
++	depends on DRM_EXYNOS_S5PV210_MIXER && !DRM_EXYNOS_HDMI
++	select CEC_CORE if CEC_NOTIFIER
++	help
++	  Choose this option to use the dedicated S5PV210 HDMI v1.3 driver.
++
+ config DRM_EXYNOS_HDMI
+ 	bool "HDMI"
+ 	depends on DRM_EXYNOS_MIXER || DRM_EXYNOS5433_DECON
+diff --git a/drivers/gpu/drm/exynos/Makefile b/drivers/gpu/drm/exynos/Makefile
+--- a/drivers/gpu/drm/exynos/Makefile
++++ b/drivers/gpu/drm/exynos/Makefile
+@@ -15,6 +15,8 @@
+ exynosdrm-$(CONFIG_DRM_EXYNOS_DP)	+= exynos_dp.o
+ exynosdrm-$(CONFIG_DRM_EXYNOS_MIXER)	+= exynos_mixer.o
+ exynosdrm-$(CONFIG_DRM_EXYNOS_HDMI)	+= exynos_hdmi.o
++exynosdrm-$(CONFIG_DRM_EXYNOS_S5PV210_MIXER)	+= s5pv210_mixer.o
++exynosdrm-$(CONFIG_DRM_EXYNOS_S5PV210_HDMI)	+= s5pv210_hdmi.o
+ exynosdrm-$(CONFIG_DRM_EXYNOS_VIDI)	+= exynos_drm_vidi.o
+ exynosdrm-$(CONFIG_DRM_EXYNOS_G2D)	+= exynos_drm_g2d.o
+ exynosdrm-$(CONFIG_DRM_EXYNOS_IPP)	+= exynos_drm_ipp.o
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_drv.c b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+--- a/drivers/gpu/drm/exynos/exynos_drm_drv.c
++++ b/drivers/gpu/drm/exynos/exynos_drm_drv.c
+@@ -171,6 +171,9 @@
+ 		DRV_PTR(mixer_driver, CONFIG_DRM_EXYNOS_MIXER),
+ 		DRM_COMPONENT_DRIVER
+ 	}, {
++		DRV_PTR(s5pv210_mixer_driver, CONFIG_DRM_EXYNOS_S5PV210_MIXER),
++		DRM_COMPONENT_DRIVER
++	}, {
+ 		DRV_PTR(dp_driver, CONFIG_DRM_EXYNOS_DP),
+ 		DRM_COMPONENT_DRIVER
+ 	}, {
+@@ -181,6 +184,9 @@
+ 		DRM_COMPONENT_DRIVER
+ 	}, {
+ 		DRV_PTR(hdmi_driver, CONFIG_DRM_EXYNOS_HDMI),
++		DRM_COMPONENT_DRIVER
++	}, {
++		DRV_PTR(s5pv210_hdmi_driver, CONFIG_DRM_EXYNOS_S5PV210_HDMI),
+ 		DRM_COMPONENT_DRIVER
+ 	}, {
+ 		DRV_PTR(vidi_driver, CONFIG_DRM_EXYNOS_VIDI),
+diff --git a/drivers/gpu/drm/exynos/exynos_drm_drv.h b/drivers/gpu/drm/exynos/exynos_drm_drv.h
+--- a/drivers/gpu/drm/exynos/exynos_drm_drv.h
++++ b/drivers/gpu/drm/exynos/exynos_drm_drv.h
+@@ -252,6 +252,8 @@
+ extern struct platform_driver dp_driver;
+ extern struct platform_driver dsi_driver;
+ extern struct platform_driver mixer_driver;
++extern struct platform_driver s5pv210_mixer_driver;
++extern struct platform_driver s5pv210_hdmi_driver;
+ extern struct platform_driver hdmi_driver;
+ extern struct platform_driver vidi_driver;
+ extern struct platform_driver g2d_driver;
+diff --git a/drivers/gpu/drm/exynos/s5pv210_hdmi.c b/drivers/gpu/drm/exynos/s5pv210_hdmi.c
 --- /dev/null
-+++ b/drivers/input/touchscreen/goodix_gt80x.c
-@@ -0,0 +1,214 @@
-+// SPDX-License-Identifier: GPL-2.0
++++ b/drivers/gpu/drm/exynos/s5pv210_hdmi.c
+@@ -0,0 +1,2182 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
 +/*
-+ * Goodix GT80x (GT801) I2C Capacitive Touchscreen Driver for FriendlyARM Mini210s
++ * Copyright (C) 2011 Samsung Electronics Co.Ltd
++ * Authors:
++ * Seung-Woo Kim <sw0312.kim@samsung.com>
++ *	Inki Dae <inki.dae@samsung.com>
++ *	Joonyoung Shim <jy0922.shim@samsung.com>
++ *
++ * Based on drivers/media/video/s5p-tv/hdmi_drv.c
 + */
 +
++#include <drm/exynos_drm.h>
++#include <linux/clk.h>
++#include <linux/component.h>
 +#include <linux/delay.h>
++#include <linux/gpio/consumer.h>
++#include <linux/hdmi.h>
 +#include <linux/i2c.h>
-+#include <linux/input.h>
-+#include <linux/input/mt.h>
-+#include <linux/input/touchscreen.h>
 +#include <linux/interrupt.h>
-+#include <linux/module.h>
++#include <linux/io.h>
++#include <linux/irq.h>
++#include <linux/kernel.h>
++#include <linux/mfd/syscon.h>
 +#include <linux/of.h>
++#include <linux/of_address.h>
++#include <linux/of_graph.h>
++#include <linux/platform_device.h>
++#include <linux/pm_runtime.h>
++#include <linux/regmap.h>
++#include <linux/regulator/consumer.h>
++#include <linux/wait.h>
 +
-+#define GT80X_MAX_FINGERS	5
-+#define GT80X_REPORT_LEN	34
-+#define GT80X_REG_REPORT	0x00
-+#define GT80X_REG_CONFIG	0x30
-+#define GT80X_REG_VER_CMD	0x69
-+#define GT80X_REG_VER_DATA	0x6a
++#include <sound/hdmi-codec.h>
++#include <media/cec-notifier.h>
 +
-+struct gt80x_ts {
-+	struct i2c_client *client;
-+	struct input_dev *input;
-+	struct touchscreen_properties prop;
++#include <drm/drm_atomic_helper.h>
++#include <drm/drm_bridge.h>
++#include <drm/drm_edid.h>
++#include <drm/drm_encoder.h>
++#include <drm/drm_print.h>
++#include <drm/drm_probe_helper.h>
++
++#include "exynos_drm_crtc.h"
++#include "regs-hdmi.h"
++
++#define HOTPLUG_DEBOUNCE_MS		1100
++
++enum hdmi_type {
++	HDMI_TYPE13,
++	HDMI_TYPE14,
++	HDMI_TYPE_COUNT
 +};
 +
-+static int gt80x_i2c_read(struct i2c_client *client, u8 reg, u8 *buf, int len)
-+{
-+	struct i2c_msg msgs[2] = {
-+		{
-+			.addr = client->addr,
-+			.flags = 0,
-+			.len = 1,
-+			.buf = &reg,
-+		},
-+		{
-+			.addr = client->addr,
-+			.flags = I2C_M_RD,
-+			.len = len,
-+			.buf = buf,
-+		},
-+	};
-+	int ret = i2c_transfer(client->adapter, msgs, 2);
++#define HDMI_MAPPED_BASE 0xffff0000
 +
-+	return ret == 2 ? 0 : (ret < 0 ? ret : -EIO);
++enum hdmi_mapped_regs {
++	HDMI_PHY_STATUS = HDMI_MAPPED_BASE,
++	HDMI_PHY_RSTOUT,
++	HDMI_ACR_CON,
++	HDMI_ACR_MCTS0,
++	HDMI_ACR_CTS0,
++	HDMI_ACR_N0
++};
++
++static const u32 hdmi_reg_map[][HDMI_TYPE_COUNT] = {
++	{ HDMI_V13_PHY_STATUS, HDMI_PHY_STATUS_0 },
++	{ HDMI_V13_PHY_RSTOUT, HDMI_V14_PHY_RSTOUT },
++	{ HDMI_V13_ACR_CON, HDMI_V14_ACR_CON },
++	{ HDMI_V13_ACR_MCTS0, HDMI_V14_ACR_MCTS0 },
++	{ HDMI_V13_ACR_CTS0, HDMI_V14_ACR_CTS0 },
++	{ HDMI_V13_ACR_N0, HDMI_V14_ACR_N0 },
++};
++
++static const char * const supply[] = {
++	"vdd",
++	"vdd_osc",
++	"vdd_pll",
++};
++
++struct hdmiphy_config {
++	int pixel_clock;
++	u8 conf[32];
++};
++
++struct hdmiphy_configs {
++	int count;
++	const struct hdmiphy_config *data;
++};
++
++struct string_array_spec {
++	int count;
++	const char * const *data;
++};
++
++#define INIT_ARRAY_SPEC(a) { .count = ARRAY_SIZE(a), .data = a }
++
++struct hdmi_driver_data {
++	unsigned int type;
++	unsigned int is_apb_phy:1;
++	unsigned int has_sysreg:1;
++	struct hdmiphy_configs phy_confs;
++	struct string_array_spec clk_gates;
++	/*
++	 * Array of triplets (p_off, p_on, clock), where p_off and p_on are
++	 * required parents of clock when HDMI-PHY is respectively off or on.
++	 */
++	struct string_array_spec clk_muxes;
++};
++
++struct hdmi_audio {
++	struct platform_device		*pdev;
++	struct hdmi_audio_infoframe	infoframe;
++	struct hdmi_codec_params	params;
++	bool				mute;
++};
++
++struct hdmi_context {
++	struct drm_encoder		encoder;
++	struct device			*dev;
++	struct drm_device		*drm_dev;
++	struct drm_connector		connector;
++	bool				dvi_mode;
++	struct delayed_work		hotplug_work;
++	struct cec_notifier		*notifier;
++	const struct hdmi_driver_data	*drv_data;
++
++	void __iomem			*regs;
++	void __iomem			*regs_hdmiphy;
++	struct i2c_client		*hdmiphy_port;
++	struct i2c_adapter		*ddc_adpt;
++	struct gpio_desc		*hpd_gpio;
++	int				irq;
++	struct regmap			*pmureg;
++	struct regmap			*sysreg;
++	struct clk			**clk_gates;
++	struct clk			**clk_muxes;
++	struct clk			*clk_mout_mixer;
++	struct clk			*clk_mout_dac;
++	struct regulator_bulk_data	regul_bulk[ARRAY_SIZE(supply)];
++	struct regulator		*reg_hdmi_en;
++	struct exynos_drm_clk		phy_clk;
++	struct drm_bridge		*bridge;
++
++	/* mutex protecting subsequent fields below */
++	struct mutex			mutex;
++	struct hdmi_audio		audio;
++	bool				powered;
++};
++
++static inline struct hdmi_context *encoder_to_hdmi(struct drm_encoder *e)
++{
++	return container_of(e, struct hdmi_context, encoder);
 +}
 +
-+static int gt80x_i2c_write(struct i2c_client *client, const u8 *buf, int len)
++static inline struct hdmi_context *connector_to_hdmi(struct drm_connector *c)
 +{
-+	struct i2c_msg msg = {
-+		.addr = client->addr,
-+		.flags = 0,
-+		.len = len,
-+		.buf = (u8 *)buf,
-+	};
-+	int ret = i2c_transfer(client->adapter, &msg, 1);
-+
-+	return ret == 1 ? 0 : (ret < 0 ? ret : -EIO);
++	return container_of(c, struct hdmi_context, connector);
 +}
 +
-+static int gt80x_init_panel(struct gt80x_ts *ts)
-+{
-+	u8 cfg[54] = {
-+		GT80X_REG_CONFIG,
-+		0x0F, 0x05, 0x06, 0x28, 0x02, 0x14, 0x14, 0x10,
-+		0x28, 0xB2,
-+		0x01, 0xE0, /* 480 */
-+		0x03, 0x20, /* 800 */
-+		0xED, 0xCB,
-+		0xA9, 0x87, 0x65, 0x43, 0x21, 0x00, 0x00, 0x00,
-+		0x00, 0x00, 0x4D, 0xC1, 0x20, 0x01, 0x01, 0x41,
-+		0x64, 0x3C, 0x1E, 0x28, 0x0E, 0x00, 0x00, 0x00,
-+		0x00, 0x50, 0x3C, 0x32, 0x71, 0x00, 0x00, 0x00,
-+		0x00, 0x00, 0x00, 0x00, 0x01
-+	};
-+	int retry, ret = -EIO;
++static const struct hdmiphy_config hdmiphy_v13_configs[] = {
++	{
++		.pixel_clock = 27000000,
++		.conf = {
++			0x01, 0x05, 0x00, 0xD8, 0x10, 0x1C, 0x30, 0x40,
++			0x6B, 0x10, 0x02, 0x51, 0xDF, 0xF2, 0x54, 0x87,
++			0x84, 0x00, 0x30, 0x38, 0x00, 0x08, 0x10, 0xE0,
++			0x22, 0x40, 0xE3, 0x26, 0x00, 0x00, 0x00, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 27027000,
++		.conf = {
++			0x01, 0x05, 0x00, 0xD4, 0x10, 0x9C, 0x09, 0x64,
++			0x6B, 0x10, 0x02, 0x51, 0xDF, 0xF2, 0x54, 0x87,
++			0x84, 0x00, 0x30, 0x38, 0x00, 0x08, 0x10, 0xE0,
++			0x22, 0x40, 0xE3, 0x26, 0x00, 0x00, 0x00, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74176000,
++		.conf = {
++			0x01, 0x05, 0x00, 0xD8, 0x10, 0x9C, 0xef, 0x5B,
++			0x6D, 0x10, 0x01, 0x51, 0xef, 0xF3, 0x54, 0xb9,
++			0x84, 0x00, 0x30, 0x38, 0x00, 0x08, 0x10, 0xE0,
++			0x22, 0x40, 0xa5, 0x26, 0x01, 0x00, 0x00, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74250000,
++		.conf = {
++			0x01, 0x05, 0x00, 0xd8, 0x10, 0x9c, 0xf8, 0x40,
++			0x6a, 0x10, 0x01, 0x51, 0xff, 0xf1, 0x54, 0xba,
++			0x84, 0x00, 0x10, 0x38, 0x00, 0x08, 0x10, 0xe0,
++			0x22, 0x40, 0xa4, 0x26, 0x01, 0x00, 0x00, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 148500000,
++		.conf = {
++			0x01, 0x05, 0x00, 0xD8, 0x10, 0x9C, 0xf8, 0x40,
++			0x6A, 0x18, 0x00, 0x51, 0xff, 0xF1, 0x54, 0xba,
++			0x84, 0x00, 0x10, 0x38, 0x00, 0x08, 0x10, 0xE0,
++			0x22, 0x40, 0xa4, 0x26, 0x02, 0x00, 0x00, 0x80,
++		},
++	},
++};
 +
-+	for (retry = 0; retry < 15; retry++) {
-+		u8 ping = 0x00;
-+		gt80x_i2c_write(ts->client, &ping, 1);
-+		ret = gt80x_i2c_write(ts->client, cfg, sizeof(cfg));
-+		if (!ret)
++static const struct hdmiphy_config hdmiphy_v14_configs[] = {
++	{
++		.pixel_clock = 25200000,
++		.conf = {
++			0x01, 0x51, 0x2A, 0x75, 0x40, 0x01, 0x00, 0x08,
++			0x82, 0x80, 0xfc, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xf4, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 27000000,
++		.conf = {
++			0x01, 0xd1, 0x22, 0x51, 0x40, 0x08, 0xfc, 0x20,
++			0x98, 0xa0, 0xcb, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x06, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xe4, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 27027000,
++		.conf = {
++			0x01, 0xd1, 0x2d, 0x72, 0x40, 0x64, 0x12, 0x08,
++			0x43, 0xa0, 0x0e, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xe3, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 36000000,
++		.conf = {
++			0x01, 0x51, 0x2d, 0x55, 0x40, 0x01, 0x00, 0x08,
++			0x82, 0x80, 0x0e, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xab, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 40000000,
++		.conf = {
++			0x01, 0x51, 0x32, 0x55, 0x40, 0x01, 0x00, 0x08,
++			0x82, 0x80, 0x2c, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x9a, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 65000000,
++		.conf = {
++			0x01, 0xd1, 0x36, 0x34, 0x40, 0x1e, 0x0a, 0x08,
++			0x82, 0xa0, 0x45, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xbd, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 71000000,
++		.conf = {
++			0x01, 0xd1, 0x3b, 0x35, 0x40, 0x0c, 0x04, 0x08,
++			0x85, 0xa0, 0x63, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xad, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 73250000,
++		.conf = {
++			0x01, 0xd1, 0x3d, 0x35, 0x40, 0x18, 0x02, 0x08,
++			0x83, 0xa0, 0x6e, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xa8, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74176000,
++		.conf = {
++			0x01, 0xd1, 0x3e, 0x35, 0x40, 0x5b, 0xde, 0x08,
++			0x82, 0xa0, 0x73, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x56, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xa6, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74250000,
++		.conf = {
++			0x01, 0xd1, 0x1f, 0x10, 0x40, 0x40, 0xf8, 0x08,
++			0x81, 0xa0, 0xba, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x3c, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xa5, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 83500000,
++		.conf = {
++			0x01, 0xd1, 0x23, 0x11, 0x40, 0x0c, 0xfb, 0x08,
++			0x85, 0xa0, 0xd1, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x93, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 85500000,
++		.conf = {
++			0x01, 0xd1, 0x24, 0x11, 0x40, 0x40, 0xd0, 0x08,
++			0x84, 0xa0, 0xd6, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x90, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 106500000,
++		.conf = {
++			0x01, 0xd1, 0x2c, 0x12, 0x40, 0x0c, 0x09, 0x08,
++			0x84, 0xa0, 0x0a, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x73, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 108000000,
++		.conf = {
++			0x01, 0x51, 0x2d, 0x15, 0x40, 0x01, 0x00, 0x08,
++			0x82, 0x80, 0x0e, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xc7, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 115500000,
++		.conf = {
++			0x01, 0xd1, 0x30, 0x12, 0x40, 0x40, 0x10, 0x08,
++			0x80, 0x80, 0x21, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0xaa, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 119000000,
++		.conf = {
++			0x01, 0xd1, 0x32, 0x1a, 0x40, 0x30, 0xd8, 0x08,
++			0x04, 0xa0, 0x2a, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x9d, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 146250000,
++		.conf = {
++			0x01, 0xd1, 0x3d, 0x15, 0x40, 0x18, 0xfd, 0x08,
++			0x83, 0xa0, 0x6e, 0xd9, 0x45, 0xa0, 0xac, 0x80,
++			0x08, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x50, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 148500000,
++		.conf = {
++			0x01, 0xd1, 0x1f, 0x00, 0x40, 0x40, 0xf8, 0x08,
++			0x81, 0xa0, 0xba, 0xd8, 0x45, 0xa0, 0xac, 0x80,
++			0x3c, 0x80, 0x11, 0x04, 0x02, 0x22, 0x44, 0x86,
++			0x54, 0x4b, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++};
++
++static const struct hdmiphy_config hdmiphy_5420_configs[] = {
++	{
++		.pixel_clock = 25200000,
++		.conf = {
++			0x01, 0x52, 0x3F, 0x55, 0x40, 0x01, 0x00, 0xC8,
++			0x82, 0xC8, 0xBD, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x06, 0x80, 0x01, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xF4, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 27000000,
++		.conf = {
++			0x01, 0xD1, 0x22, 0x51, 0x40, 0x08, 0xFC, 0xE0,
++			0x98, 0xE8, 0xCB, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x06, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xE4, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 27027000,
++		.conf = {
++			0x01, 0xD1, 0x2D, 0x72, 0x40, 0x64, 0x12, 0xC8,
++			0x43, 0xE8, 0x0E, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x26, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xE3, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 36000000,
++		.conf = {
++			0x01, 0x51, 0x2D, 0x55, 0x40, 0x40, 0x00, 0xC8,
++			0x02, 0xC8, 0x0E, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xAB, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 40000000,
++		.conf = {
++			0x01, 0xD1, 0x21, 0x31, 0x40, 0x3C, 0x28, 0xC8,
++			0x87, 0xE8, 0xC8, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x9A, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 65000000,
++		.conf = {
++			0x01, 0xD1, 0x36, 0x34, 0x40, 0x0C, 0x04, 0xC8,
++			0x82, 0xE8, 0x45, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xBD, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 71000000,
++		.conf = {
++			0x01, 0xD1, 0x3B, 0x35, 0x40, 0x0C, 0x04, 0xC8,
++			0x85, 0xE8, 0x63, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x57, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 73250000,
++		.conf = {
++			0x01, 0xD1, 0x1F, 0x10, 0x40, 0x78, 0x8D, 0xC8,
++			0x81, 0xE8, 0xB7, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x56, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xA8, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74176000,
++		.conf = {
++			0x01, 0xD1, 0x1F, 0x10, 0x40, 0x5B, 0xEF, 0xC8,
++			0x81, 0xE8, 0xB9, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x56, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xA6, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 74250000,
++		.conf = {
++			0x01, 0xD1, 0x1F, 0x10, 0x40, 0x40, 0xF8, 0x08,
++			0x81, 0xE8, 0xBA, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x26, 0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x66,
++			0x54, 0xA5, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 83500000,
++		.conf = {
++			0x01, 0xD1, 0x23, 0x11, 0x40, 0x0C, 0xFB, 0xC8,
++			0x85, 0xE8, 0xD1, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x4A, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 88750000,
++		.conf = {
++			0x01, 0xD1, 0x25, 0x11, 0x40, 0x18, 0xFF, 0xC8,
++			0x83, 0xE8, 0xDE, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x45, 0x24, 0x00, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 106500000,
++		.conf = {
++			0x01, 0xD1, 0x2C, 0x12, 0x40, 0x0C, 0x09, 0xC8,
++			0x84, 0xE8, 0x0A, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x73, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 108000000,
++		.conf = {
++			0x01, 0x51, 0x2D, 0x15, 0x40, 0x01, 0x00, 0xC8,
++			0x82, 0xC8, 0x0E, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0xC7, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 115500000,
++		.conf = {
++			0x01, 0xD1, 0x30, 0x14, 0x40, 0x0C, 0x03, 0xC8,
++			0x88, 0xE8, 0x21, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x6A, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 146250000,
++		.conf = {
++			0x01, 0xD1, 0x3D, 0x15, 0x40, 0x18, 0xFD, 0xC8,
++			0x83, 0xE8, 0x6E, 0xD9, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x66,
++			0x54, 0x54, 0x24, 0x01, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 148500000,
++		.conf = {
++			0x01, 0xD1, 0x1F, 0x00, 0x40, 0x40, 0xF8, 0x08,
++			0x81, 0xE8, 0xBA, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x26, 0x80, 0x09, 0x84, 0x05, 0x22, 0x24, 0x66,
++			0x54, 0x4B, 0x25, 0x03, 0x00, 0x80, 0x01, 0x80,
++		},
++	},
++	{
++		.pixel_clock = 154000000,
++		.conf = {
++			0x01, 0xD1, 0x20, 0x01, 0x40, 0x30, 0x08, 0xCC,
++			0x8C, 0xE8, 0xC1, 0xD8, 0x45, 0xA0, 0xAC, 0x80,
++			0x08, 0x80, 0x09, 0x84, 0x05, 0x02, 0x24, 0x86,
++			0x54, 0x3F, 0x25, 0x03, 0x00, 0x00, 0x01, 0x80,
++		},
++	},
++};
++
++static const struct hdmiphy_config hdmiphy_5433_configs[] = {
++	{
++		.pixel_clock = 27000000,
++		.conf = {
++			0x01, 0x51, 0x2d, 0x75, 0x01, 0x00, 0x88, 0x02,
++			0x72, 0x50, 0x44, 0x8c, 0x27, 0x00, 0x7c, 0xac,
++			0xd6, 0x2b, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 27027000,
++		.conf = {
++			0x01, 0x51, 0x2d, 0x72, 0x64, 0x09, 0x88, 0xc3,
++			0x71, 0x50, 0x44, 0x8c, 0x27, 0x00, 0x7c, 0xac,
++			0xd6, 0x2b, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 40000000,
++		.conf = {
++			0x01, 0x51, 0x32, 0x55, 0x01, 0x00, 0x88, 0x02,
++			0x4d, 0x50, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 50000000,
++		.conf = {
++			0x01, 0x51, 0x34, 0x40, 0x64, 0x09, 0x88, 0xc3,
++			0x3d, 0x50, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 65000000,
++		.conf = {
++			0x01, 0x51, 0x36, 0x31, 0x40, 0x10, 0x04, 0xc6,
++			0x2e, 0xe8, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 74176000,
++		.conf = {
++			0x01, 0x51, 0x3E, 0x35, 0x5B, 0xDE, 0x88, 0x42,
++			0x53, 0x51, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 74250000,
++		.conf = {
++			0x01, 0x51, 0x3E, 0x35, 0x40, 0xF0, 0x88, 0xC2,
++			0x52, 0x51, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 108000000,
++		.conf = {
++			0x01, 0x51, 0x2d, 0x15, 0x01, 0x00, 0x88, 0x02,
++			0x72, 0x52, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 148500000,
++		.conf = {
++			0x01, 0x51, 0x1f, 0x00, 0x40, 0xf8, 0x88, 0xc1,
++			0x52, 0x52, 0x24, 0x0c, 0x24, 0x0f, 0x7c, 0xa5,
++			0xd4, 0x2b, 0x87, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x4a, 0x00, 0x40,
++		},
++	},
++	{
++		.pixel_clock = 297000000,
++		.conf = {
++			0x01, 0x51, 0x3E, 0x05, 0x40, 0xF0, 0x88, 0xC2,
++			0x52, 0x53, 0x44, 0x8C, 0x27, 0x00, 0x7C, 0xAC,
++			0xD6, 0x2B, 0x67, 0x00, 0x00, 0x04, 0x00, 0x30,
++			0x08, 0x10, 0x01, 0x01, 0x48, 0x40, 0x00, 0x40,
++		},
++	},
++};
++
++static const char * const hdmi_clk_gates4[] = {
++	"hdmi", "sclk_hdmi"
++};
++
++static const char * const hdmi_clk_muxes4[] = {
++	"sclk_pixel", "sclk_hdmiphy", "mout_hdmi"
++};
++
++static const char * const hdmi_clk_gates5433[] = {
++	"hdmi_pclk", "hdmi_i_pclk", "i_tmds_clk", "i_pixel_clk", "i_spdif_clk"
++};
++
++static const char * const hdmi_clk_muxes5433[] = {
++	"oscclk", "tmds_clko", "tmds_clko_user",
++	"oscclk", "pixel_clko", "pixel_clko_user"
++};
++
++static const struct hdmi_driver_data exynos4210_hdmi_driver_data = {
++	.type		= HDMI_TYPE13,
++	.phy_confs	= INIT_ARRAY_SPEC(hdmiphy_v13_configs),
++	.clk_gates	= INIT_ARRAY_SPEC(hdmi_clk_gates4),
++	.clk_muxes	= INIT_ARRAY_SPEC(hdmi_clk_muxes4),
++};
++
++static const struct hdmi_driver_data exynos4212_hdmi_driver_data = {
++	.type		= HDMI_TYPE14,
++	.phy_confs	= INIT_ARRAY_SPEC(hdmiphy_v14_configs),
++	.clk_gates	= INIT_ARRAY_SPEC(hdmi_clk_gates4),
++	.clk_muxes	= INIT_ARRAY_SPEC(hdmi_clk_muxes4),
++};
++
++static const struct hdmi_driver_data exynos5420_hdmi_driver_data = {
++	.type		= HDMI_TYPE14,
++	.is_apb_phy	= 1,
++	.phy_confs	= INIT_ARRAY_SPEC(hdmiphy_5420_configs),
++	.clk_gates	= INIT_ARRAY_SPEC(hdmi_clk_gates4),
++	.clk_muxes	= INIT_ARRAY_SPEC(hdmi_clk_muxes4),
++};
++
++static const struct hdmi_driver_data exynos5433_hdmi_driver_data = {
++	.type		= HDMI_TYPE14,
++	.is_apb_phy	= 1,
++	.has_sysreg     = 1,
++	.phy_confs	= INIT_ARRAY_SPEC(hdmiphy_5433_configs),
++	.clk_gates	= INIT_ARRAY_SPEC(hdmi_clk_gates5433),
++	.clk_muxes	= INIT_ARRAY_SPEC(hdmi_clk_muxes5433),
++};
++
++static inline u32 hdmi_map_reg(struct hdmi_context *hdata, u32 reg_id)
++{
++	if ((reg_id & 0xffff0000) == HDMI_MAPPED_BASE)
++		return hdmi_reg_map[reg_id & 0xffff][hdata->drv_data->type];
++	return reg_id;
++}
++
++static inline u32 hdmi_reg_read(struct hdmi_context *hdata, u32 reg_id)
++{
++	return readl(hdata->regs + hdmi_map_reg(hdata, reg_id));
++}
++
++static inline void hdmi_reg_writeb(struct hdmi_context *hdata,
++				 u32 reg_id, u8 value)
++{
++	writel(value, hdata->regs + hdmi_map_reg(hdata, reg_id));
++}
++
++static inline void hdmi_reg_writev(struct hdmi_context *hdata, u32 reg_id,
++				   int bytes, u32 val)
++{
++	reg_id = hdmi_map_reg(hdata, reg_id);
++
++	while (--bytes >= 0) {
++		writel(val & 0xff, hdata->regs + reg_id);
++		val >>= 8;
++		reg_id += 4;
++	}
++}
++
++static inline void hdmi_reg_write_buf(struct hdmi_context *hdata, u32 reg_id,
++				      u8 *buf, int size)
++{
++	for (reg_id = hdmi_map_reg(hdata, reg_id); size; --size, reg_id += 4)
++		writel(*buf++, hdata->regs + reg_id);
++}
++
++static inline void hdmi_reg_writemask(struct hdmi_context *hdata,
++				 u32 reg_id, u32 value, u32 mask)
++{
++	u32 old;
++
++	reg_id = hdmi_map_reg(hdata, reg_id);
++	old = readl(hdata->regs + reg_id);
++	value = (value & mask) | (old & ~mask);
++	writel(value, hdata->regs + reg_id);
++}
++
++static int hdmiphy_reg_write_buf(struct hdmi_context *hdata,
++			u32 reg_offset, const u8 *buf, u32 len)
++{
++	if ((reg_offset + len) > 32)
++		return -EINVAL;
++
++	if (hdata->hdmiphy_port) {
++		int ret;
++
++		ret = i2c_master_send(hdata->hdmiphy_port, buf, len);
++		if (ret == len)
 +			return 0;
-+		msleep(30);
-+	}
-+	return ret;
-+}
-+
-+static void gt80x_read_version(struct gt80x_ts *ts)
-+{
-+	u8 cmd[2] = { GT80X_REG_VER_CMD, 0xff };
-+	u8 ver[41] = { 0 };
-+
-+	if (gt80x_i2c_write(ts->client, cmd, 2))
-+		return;
-+	msleep(50);
-+	if (!gt80x_i2c_read(ts->client, GT80X_REG_VER_DATA, ver, 40)) {
-+		ver[40] = '\0';
-+		dev_info(&ts->client->dev, "Goodix GT80x version: %.40s\n", ver);
-+	}
-+	cmd[1] = 0x00;
-+	gt80x_i2c_write(ts->client, cmd, 2);
-+}
-+
-+static irqreturn_t gt80x_irq_handler(int irq, void *dev_id)
-+{
-+	struct gt80x_ts *ts = dev_id;
-+	u8 buf[GT80X_REPORT_LEN];
-+	u8 mask;
-+	int i;
-+
-+	if (gt80x_i2c_read(ts->client, GT80X_REG_REPORT, buf, sizeof(buf)))
-+		return IRQ_HANDLED;
-+
-+	mask = buf[0] & 0x1f;
-+	for (i = 0; i < GT80X_MAX_FINGERS; i++) {
-+		bool down = (mask & BIT(i)) != 0;
-+
-+		input_mt_slot(ts->input, i);
-+		input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, down);
-+		if (down) {
-+			unsigned int x, y;
-+
-+			if (i < 3) {
-+				int pos = 2 + i * 5;
-+				x = (buf[pos] << 8) | buf[pos + 1];
-+				y = (buf[pos + 2] << 8) | buf[pos + 3];
-+			} else if (i == 3) {
-+				x = (buf[17] << 8) | buf[24];
-+				y = (buf[25] << 8) | buf[26];
-+			} else {
-+				x = (buf[28] << 8) | buf[29];
-+				y = (buf[30] << 8) | buf[31];
-+			}
-+			touchscreen_report_pos(ts->input, &ts->prop, x, y, true);
-+		}
-+	}
-+
-+	input_mt_sync_frame(ts->input);
-+	input_sync(ts->input);
-+	return IRQ_HANDLED;
-+}
-+
-+static int gt80x_probe(struct i2c_client *client)
-+{
-+	struct device *dev = &client->dev;
-+	struct gt80x_ts *ts;
-+	int ret;
-+
-+	ts = devm_kzalloc(dev, sizeof(*ts), GFP_KERNEL);
-+	if (!ts)
-+		return -ENOMEM;
-+
-+	ts->client = client;
-+	ret = gt80x_init_panel(ts);
-+	if (ret)
-+		return dev_err_probe(dev, ret, "GT80x panel init failed\n");
-+
-+	gt80x_read_version(ts);
-+
-+	ts->input = devm_input_allocate_device(dev);
-+	if (!ts->input)
-+		return -ENOMEM;
-+
-+	ts->input->name = "Goodix GT80x Touchscreen";
-+	ts->input->id.bustype = BUS_I2C;
-+
-+	input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, 799, 0, 0);
-+	input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, 479, 0, 0);
-+	touchscreen_parse_properties(ts->input, true, &ts->prop);
-+
-+	ret = input_mt_init_slots(ts->input, GT80X_MAX_FINGERS,
-+				  INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
-+	if (ret)
 +		return ret;
++	} else {
++		int i;
++		for (i = 0; i < len; i++)
++			writel(buf[i], hdata->regs_hdmiphy +
++				((reg_offset + i)<<2));
++		return 0;
++	}
++}
 +
-+	ret = input_register_device(ts->input);
-+	if (ret)
++static int hdmi_clk_enable_gates(struct hdmi_context *hdata)
++{
++	int i, ret;
++
++	for (i = 0; i < hdata->drv_data->clk_gates.count; ++i) {
++		ret = clk_prepare_enable(hdata->clk_gates[i]);
++		if (!ret)
++			continue;
++
++		dev_err(hdata->dev, "Cannot enable clock '%s', %d\n",
++			hdata->drv_data->clk_gates.data[i], ret);
++		while (i--)
++			clk_disable_unprepare(hdata->clk_gates[i]);
 +		return ret;
++	}
 +
-+	ret = devm_request_threaded_irq(dev, client->irq, NULL, gt80x_irq_handler,
-+					IRQF_ONESHOT, client->name, ts);
-+	if (ret)
-+		return dev_err_probe(dev, ret, "failed to request IRQ %d\n", client->irq);
-+
-+	dev_info(dev, "Goodix GT80x touchscreen ready (IRQ %d)\n", client->irq);
 +	return 0;
 +}
 +
-+static const struct of_device_id gt80x_of_match[] = {
-+	{ .compatible = "goodix,gt80x" },
-+	{ /* sentinel */ }
-+};
-+MODULE_DEVICE_TABLE(of, gt80x_of_match);
++static void hdmi_clk_disable_gates(struct hdmi_context *hdata)
++{
++	int i = hdata->drv_data->clk_gates.count;
 +
-+static const struct i2c_device_id gt80x_id[] = {
-+	{ "gt80x" },
-+	{ /* sentinel */ }
-+};
-+MODULE_DEVICE_TABLE(i2c, gt80x_id);
++	while (i--)
++		clk_disable_unprepare(hdata->clk_gates[i]);
++}
 +
-+static struct i2c_driver gt80x_driver = {
-+	.driver = {
-+		.name = "goodix-gt80x",
-+		.of_match_table = gt80x_of_match,
++static int hdmi_clk_set_parents(struct hdmi_context *hdata, bool to_phy)
++{
++	struct device *dev = hdata->dev;
++	int ret = 0;
++	int i;
++
++	/* s5pv210_mixer_mux_to_hdmi: switch MOUT_MIXER back to MOUT_DAC before stopping PHY */
++	if (!to_phy && !IS_ERR_OR_NULL(hdata->clk_mout_mixer) && !IS_ERR_OR_NULL(hdata->clk_mout_dac))
++		clk_set_parent(hdata->clk_mout_mixer, hdata->clk_mout_dac);
++
++	for (i = 0; i < hdata->drv_data->clk_muxes.count; i += 3) {
++		struct clk **c = &hdata->clk_muxes[i];
++
++		ret = clk_set_parent(c[2], c[to_phy]);
++		if (!ret)
++			continue;
++
++		dev_err(dev, "Cannot set clock parent of '%s' to '%s', %d\n",
++			hdata->drv_data->clk_muxes.data[i + 2],
++			hdata->drv_data->clk_muxes.data[i + to_phy], ret);
++	}
++
++	/* Switch MOUT_MIXER -> MOUT_HDMI only after PHY is locked */
++	if (to_phy && !ret && !IS_ERR_OR_NULL(hdata->clk_mout_mixer))
++		clk_set_parent(hdata->clk_mout_mixer, hdata->clk_muxes[2]);
++
++	return ret;
++}
++
++static int hdmi_audio_infoframe_apply(struct hdmi_context *hdata)
++{
++	struct hdmi_audio_infoframe *infoframe = &hdata->audio.infoframe;
++	u8 buf[HDMI_INFOFRAME_SIZE(AUDIO)];
++	int len;
++
++	len = hdmi_audio_infoframe_pack(infoframe, buf, sizeof(buf));
++	if (len < 0)
++		return len;
++
++	hdmi_reg_writeb(hdata, HDMI_AUI_CON, HDMI_AUI_CON_EVERY_VSYNC);
++	hdmi_reg_write_buf(hdata, HDMI_AUI_HEADER0, buf, len);
++
++	return 0;
++}
++
++static void hdmi_reg_infoframes(struct hdmi_context *hdata)
++{
++	struct drm_display_mode *m = &hdata->encoder.crtc->state->mode;
++	union hdmi_infoframe frm;
++	u8 buf[25];
++	int ret;
++
++	if (hdata->dvi_mode) {
++		hdmi_reg_writeb(hdata, HDMI_AVI_CON,
++				HDMI_AVI_CON_DO_NOT_TRANSMIT);
++		hdmi_reg_writeb(hdata, HDMI_VSI_CON,
++				HDMI_VSI_CON_DO_NOT_TRANSMIT);
++		hdmi_reg_writeb(hdata, HDMI_AUI_CON, HDMI_AUI_CON_NO_TRAN);
++		return;
++	}
++
++	ret = drm_hdmi_avi_infoframe_from_display_mode(&frm.avi,
++						       &hdata->connector, m);
++	if (!ret)
++		ret = hdmi_avi_infoframe_pack(&frm.avi, buf, sizeof(buf));
++	if (ret > 0) {
++		hdmi_reg_writeb(hdata, HDMI_AVI_CON, HDMI_AVI_CON_EVERY_VSYNC);
++		hdmi_reg_write_buf(hdata, HDMI_AVI_HEADER0, buf, ret);
++	} else {
++		DRM_INFO("%s: invalid AVI infoframe (%d)\n", __func__, ret);
++	}
++
++	ret = drm_hdmi_vendor_infoframe_from_display_mode(&frm.vendor.hdmi,
++							  &hdata->connector, m);
++	if (!ret)
++		ret = hdmi_vendor_infoframe_pack(&frm.vendor.hdmi, buf,
++				sizeof(buf));
++	if (ret > 0) {
++		hdmi_reg_writeb(hdata, HDMI_VSI_CON, HDMI_VSI_CON_EVERY_VSYNC);
++		hdmi_reg_write_buf(hdata, HDMI_VSI_HEADER0, buf, 3);
++		hdmi_reg_write_buf(hdata, HDMI_VSI_DATA(0), buf + 3, ret - 3);
++	}
++
++	hdmi_audio_infoframe_apply(hdata);
++}
++
++static enum drm_connector_status hdmi_detect(struct drm_connector *connector,
++				bool force)
++{
++	struct hdmi_context *hdata = connector_to_hdmi(connector);
++
++	if (gpiod_get_value(hdata->hpd_gpio))
++		return connector_status_connected;
++
++	cec_notifier_set_phys_addr(hdata->notifier, CEC_PHYS_ADDR_INVALID);
++	return connector_status_disconnected;
++}
++
++static void hdmi_connector_destroy(struct drm_connector *connector)
++{
++	struct hdmi_context *hdata = connector_to_hdmi(connector);
++
++	cec_notifier_conn_unregister(hdata->notifier);
++
++	drm_connector_unregister(connector);
++	drm_connector_cleanup(connector);
++}
++
++static const struct drm_connector_funcs hdmi_connector_funcs = {
++	.fill_modes = drm_helper_probe_single_connector_modes,
++	.detect = hdmi_detect,
++	.destroy = hdmi_connector_destroy,
++	.reset = drm_atomic_helper_connector_reset,
++	.atomic_duplicate_state = drm_atomic_helper_connector_duplicate_state,
++	.atomic_destroy_state = drm_atomic_helper_connector_destroy_state,
++};
++
++static int hdmi_get_modes(struct drm_connector *connector)
++{
++	struct hdmi_context *hdata = connector_to_hdmi(connector);
++	const struct drm_display_info *info = &connector->display_info;
++	const struct drm_edid *drm_edid;
++	int ret;
++
++	if (!hdata->ddc_adpt)
++		goto no_edid;
++
++	drm_edid = drm_edid_read_ddc(connector, hdata->ddc_adpt);
++
++	ret = drm_edid_connector_update(connector, drm_edid);
++	if (ret) {
++		drm_edid_free(drm_edid);
++		return 0;
++	}
++
++	cec_notifier_set_phys_addr(hdata->notifier, info->source_physical_address);
++
++	if (!drm_edid)
++		goto no_edid;
++
++	hdata->dvi_mode = !info->is_hdmi;
++	DRM_DEV_DEBUG_KMS(hdata->dev, "%s : width[%d] x height[%d]\n",
++			  (hdata->dvi_mode ? "dvi monitor" : "hdmi monitor"),
++			  info->width_mm / 10, info->height_mm / 10);
++
++	ret = drm_edid_connector_add_modes(connector);
++
++	drm_edid_free(drm_edid);
++
++	return ret;
++
++no_edid:
++	return drm_add_modes_noedid(connector, 640, 480);
++}
++
++static int hdmi_find_phy_conf(struct hdmi_context *hdata, u32 pixel_clock)
++{
++	const struct hdmiphy_configs *confs = &hdata->drv_data->phy_confs;
++	int i;
++
++	for (i = 0; i < confs->count; i++)
++		if (confs->data[i].pixel_clock == pixel_clock)
++			return i;
++
++	DRM_DEV_DEBUG_KMS(hdata->dev, "Could not find phy config for %d\n",
++			  pixel_clock);
++	return -EINVAL;
++}
++
++static enum drm_mode_status hdmi_mode_valid(struct drm_connector *connector,
++					    const struct drm_display_mode *mode)
++{
++	struct hdmi_context *hdata = connector_to_hdmi(connector);
++	int ret;
++
++	DRM_DEV_DEBUG_KMS(hdata->dev,
++			  "xres=%d, yres=%d, refresh=%d, intl=%d clock=%d\n",
++			  mode->hdisplay, mode->vdisplay,
++			  drm_mode_vrefresh(mode),
++			  (mode->flags & DRM_MODE_FLAG_INTERLACE) ? true :
++			  false, mode->clock * 1000);
++
++	ret = hdmi_find_phy_conf(hdata, mode->clock * 1000);
++	if (ret < 0)
++		return MODE_BAD;
++
++	return MODE_OK;
++}
++
++static const struct drm_connector_helper_funcs hdmi_connector_helper_funcs = {
++	.get_modes = hdmi_get_modes,
++	.mode_valid = hdmi_mode_valid,
++};
++
++static int hdmi_create_connector(struct drm_encoder *encoder)
++{
++	struct hdmi_context *hdata = encoder_to_hdmi(encoder);
++	struct drm_connector *connector = &hdata->connector;
++	struct cec_connector_info conn_info;
++	int ret;
++
++	connector->interlace_allowed = true;
++	connector->polled = DRM_CONNECTOR_POLL_HPD;
++
++	ret = drm_connector_init_with_ddc(hdata->drm_dev, connector,
++					  &hdmi_connector_funcs,
++					  DRM_MODE_CONNECTOR_HDMIA,
++					  hdata->ddc_adpt);
++	if (ret) {
++		DRM_DEV_ERROR(hdata->dev,
++			      "Failed to initialize connector with drm\n");
++		return ret;
++	}
++
++	drm_connector_helper_add(connector, &hdmi_connector_helper_funcs);
++	drm_connector_attach_encoder(connector, encoder);
++
++	if (hdata->bridge)
++		ret = drm_bridge_attach(encoder, hdata->bridge, NULL, 0);
++
++	cec_fill_conn_info_from_drm(&conn_info, connector);
++
++	hdata->notifier = cec_notifier_conn_register(hdata->dev, NULL,
++						     &conn_info);
++	if (!hdata->notifier) {
++		ret = -ENOMEM;
++		DRM_DEV_ERROR(hdata->dev, "Failed to allocate CEC notifier\n");
++	}
++
++	return ret;
++}
++
++static bool hdmi_mode_fixup(struct drm_encoder *encoder,
++			    const struct drm_display_mode *mode,
++			    struct drm_display_mode *adjusted_mode)
++{
++	struct drm_device *dev = encoder->dev;
++	struct drm_connector *connector;
++	struct drm_display_mode *m;
++	struct drm_connector_list_iter conn_iter;
++	int mode_ok;
++
++	drm_mode_set_crtcinfo(adjusted_mode, 0);
++
++	drm_connector_list_iter_begin(dev, &conn_iter);
++	drm_for_each_connector_iter(connector, &conn_iter) {
++		if (connector->encoder == encoder)
++			break;
++	}
++	if (connector)
++		drm_connector_get(connector);
++	drm_connector_list_iter_end(&conn_iter);
++
++	if (!connector)
++		return true;
++
++	mode_ok = hdmi_mode_valid(connector, adjusted_mode);
++
++	if (mode_ok == MODE_OK)
++		goto cleanup;
++
++	/*
++	 * Find the most suitable mode and copy it to adjusted_mode.
++	 */
++	list_for_each_entry(m, &connector->modes, head) {
++		mode_ok = hdmi_mode_valid(connector, m);
++
++		if (mode_ok == MODE_OK) {
++			DRM_INFO("desired mode doesn't exist so\n");
++			DRM_INFO("use the most suitable mode among modes.\n");
++
++			DRM_DEV_DEBUG_KMS(dev->dev,
++					  "Adjusted Mode: [%d]x[%d] [%d]Hz\n",
++					  m->hdisplay, m->vdisplay,
++					  drm_mode_vrefresh(m));
++
++			drm_mode_copy(adjusted_mode, m);
++			break;
++		}
++	}
++
++cleanup:
++	drm_connector_put(connector);
++
++	return true;
++}
++
++static void hdmi_reg_acr(struct hdmi_context *hdata, u32 freq)
++{
++	u32 n, cts;
++
++	cts = (freq % 9) ? 27000 : 30000;
++	n = 128 * freq / (27000000 / cts);
++
++	hdmi_reg_writev(hdata, HDMI_ACR_N0, 3, n);
++	hdmi_reg_writev(hdata, HDMI_ACR_MCTS0, 3, cts);
++	hdmi_reg_writev(hdata, HDMI_ACR_CTS0, 3, cts);
++	hdmi_reg_writeb(hdata, HDMI_ACR_CON, 4);
++}
++
++static void hdmi_audio_config(struct hdmi_context *hdata)
++{
++	u32 bit_ch = 1;
++	u32 data_num, val;
++	int i;
++
++	switch (hdata->audio.params.sample_width) {
++	case 20:
++		data_num = 2;
++		break;
++	case 24:
++		data_num = 3;
++		break;
++	default:
++		data_num = 1;
++		bit_ch = 0;
++		break;
++	}
++
++	hdmi_reg_acr(hdata, hdata->audio.params.sample_rate);
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_MUX_CON, HDMI_I2S_IN_DISABLE
++				| HDMI_I2S_AUD_I2S | HDMI_I2S_CUV_I2S_ENABLE
++				| HDMI_I2S_MUX_ENABLE);
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_MUX_CH, HDMI_I2S_CH0_EN
++			| HDMI_I2S_CH1_EN | HDMI_I2S_CH2_EN);
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_MUX_CUV, HDMI_I2S_CUV_RL_EN);
++	hdmi_reg_writeb(hdata, HDMI_I2S_CLK_CON, HDMI_I2S_CLK_DIS);
++	hdmi_reg_writeb(hdata, HDMI_I2S_CLK_CON, HDMI_I2S_CLK_EN);
++
++	val = hdmi_reg_read(hdata, HDMI_I2S_DSD_CON) | 0x01;
++	hdmi_reg_writeb(hdata, HDMI_I2S_DSD_CON, val);
++
++	/* Configuration I2S input ports. Configure I2S_PIN_SEL_0~4 */
++	hdmi_reg_writeb(hdata, HDMI_I2S_PIN_SEL_0, HDMI_I2S_SEL_SCLK(5)
++			| HDMI_I2S_SEL_LRCK(6));
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_PIN_SEL_1, HDMI_I2S_SEL_SDATA1(3)
++			| HDMI_I2S_SEL_SDATA0(4));
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_PIN_SEL_2, HDMI_I2S_SEL_SDATA3(1)
++			| HDMI_I2S_SEL_SDATA2(2));
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_PIN_SEL_3, HDMI_I2S_SEL_DSD(0));
++
++	/* I2S_CON_1 & 2 */
++	hdmi_reg_writeb(hdata, HDMI_I2S_CON_1, HDMI_I2S_SCLK_FALLING_EDGE
++			| HDMI_I2S_L_CH_LOW_POL);
++	hdmi_reg_writeb(hdata, HDMI_I2S_CON_2, HDMI_I2S_MSB_FIRST_MODE
++			| HDMI_I2S_SET_BIT_CH(bit_ch)
++			| HDMI_I2S_SET_SDATA_BIT(data_num)
++			| HDMI_I2S_BASIC_FORMAT);
++
++	/* Configuration of the audio channel status registers */
++	for (i = 0; i < HDMI_I2S_CH_ST_MAXNUM; i++)
++		hdmi_reg_writeb(hdata, HDMI_I2S_CH_ST(i),
++				hdata->audio.params.iec.status[i]);
++
++	hdmi_reg_writeb(hdata, HDMI_I2S_CH_ST_CON, HDMI_I2S_CH_STATUS_RELOAD);
++}
++
++static void hdmi_audio_control(struct hdmi_context *hdata)
++{
++	bool enable = !hdata->audio.mute;
++
++	if (hdata->dvi_mode)
++		return;
++
++	hdmi_reg_writeb(hdata, HDMI_AUI_CON, enable ?
++			HDMI_AVI_CON_EVERY_VSYNC : HDMI_AUI_CON_NO_TRAN);
++	hdmi_reg_writemask(hdata, HDMI_CON_0, enable ?
++			HDMI_ASP_EN : HDMI_ASP_DIS, HDMI_ASP_MASK);
++}
++
++static void hdmi_start(struct hdmi_context *hdata, bool start)
++{
++	struct drm_display_mode *m = &hdata->encoder.crtc->state->mode;
++	u32 val = start ? HDMI_TG_EN : 0;
++
++	if (m->flags & DRM_MODE_FLAG_INTERLACE)
++		val |= HDMI_FIELD_EN;
++
++	hdmi_reg_writemask(hdata, HDMI_CON_0, start ? HDMI_EN : 0, HDMI_EN);
++	hdmi_reg_writemask(hdata, HDMI_TG_CMD, val, HDMI_TG_EN | HDMI_FIELD_EN);
++}
++
++static void hdmi_conf_init(struct hdmi_context *hdata)
++{
++	/* disable HPD interrupts from HDMI IP block, use GPIO instead */
++	hdmi_reg_writemask(hdata, HDMI_INTC_CON, 0, HDMI_INTC_EN_GLOBAL |
++		HDMI_INTC_EN_HPD_PLUG | HDMI_INTC_EN_HPD_UNPLUG);
++
++	/* choose HDMI mode */
++	hdmi_reg_writemask(hdata, HDMI_MODE_SEL,
++		HDMI_MODE_HDMI_EN, HDMI_MODE_MASK);
++	/* apply video pre-amble and guard band in HDMI mode only */
++	hdmi_reg_writeb(hdata, HDMI_CON_2, 0);
++	/* disable bluescreen */
++	hdmi_reg_writemask(hdata, HDMI_CON_0, 0, HDMI_BLUE_SCR_EN);
++
++	if (hdata->dvi_mode) {
++		hdmi_reg_writemask(hdata, HDMI_MODE_SEL,
++				HDMI_MODE_DVI_EN, HDMI_MODE_MASK);
++		hdmi_reg_writeb(hdata, HDMI_CON_2,
++				HDMI_VID_PREAMBLE_DIS | HDMI_GUARD_BAND_DIS);
++	}
++
++	if (hdata->drv_data->type == HDMI_TYPE13) {
++		/* choose bluescreen (fecal) color */
++		hdmi_reg_writeb(hdata, HDMI_V13_BLUE_SCREEN_0, 0x12);
++		hdmi_reg_writeb(hdata, HDMI_V13_BLUE_SCREEN_1, 0x34);
++		hdmi_reg_writeb(hdata, HDMI_V13_BLUE_SCREEN_2, 0x56);
++
++		/* enable AVI packet every vsync, fixes purple line problem */
++		hdmi_reg_writeb(hdata, HDMI_V13_AVI_CON, 0x02);
++		/* force RGB, look to CEA-861-D, table 7 for more detail */
++		hdmi_reg_writeb(hdata, HDMI_V13_AVI_BYTE(0), 0 << 5);
++		hdmi_reg_writemask(hdata, HDMI_CON_1, 0x10 << 5, 0x11 << 5);
++
++		hdmi_reg_writeb(hdata, HDMI_V13_SPD_CON, 0x02);
++		hdmi_reg_writeb(hdata, HDMI_V13_AUI_CON, 0x02);
++		hdmi_reg_writeb(hdata, HDMI_V13_ACR_CON, 0x04);
++	} else {
++		hdmi_reg_infoframes(hdata);
++
++		/* enable AVI packet every vsync, fixes purple line problem */
++		hdmi_reg_writemask(hdata, HDMI_CON_1, 2, 3 << 5);
++	}
++}
++
++static void hdmiphy_wait_for_pll(struct hdmi_context *hdata)
++{
++	int tries;
++
++	for (tries = 0; tries < 10; ++tries) {
++		u32 val = hdmi_reg_read(hdata, HDMI_PHY_STATUS);
++
++		if (val & HDMI_PHY_STATUS_READY) {
++			DRM_DEV_DEBUG_KMS(hdata->dev,
++					  "PLL stabilized after %d tries\n",
++					  tries);
++			return;
++		}
++		usleep_range(10, 20);
++	}
++
++	DRM_DEV_ERROR(hdata->dev, "PLL could not reach steady state\n");
++}
++
++static void hdmi_v13_mode_apply(struct hdmi_context *hdata)
++{
++	struct drm_display_mode *m = &hdata->encoder.crtc->state->mode;
++	unsigned int val;
++
++	hdmi_reg_writev(hdata, HDMI_H_BLANK_0, 2, m->htotal - m->hdisplay);
++	hdmi_reg_writev(hdata, HDMI_V13_H_V_LINE_0, 3,
++			(m->htotal << 12) | m->vtotal);
++
++	val = (m->flags & DRM_MODE_FLAG_NVSYNC) ? 1 : 0;
++	hdmi_reg_writev(hdata, HDMI_VSYNC_POL, 1, val);
++
++	val = (m->flags & DRM_MODE_FLAG_INTERLACE) ? 1 : 0;
++	hdmi_reg_writev(hdata, HDMI_INT_PRO_MODE, 1, val);
++
++	val = (m->hsync_start - m->hdisplay - 2);
++	val |= ((m->hsync_end - m->hdisplay - 2) << 10);
++	val |= ((m->flags & DRM_MODE_FLAG_NHSYNC) ? 1 : 0)<<20;
++	hdmi_reg_writev(hdata, HDMI_V13_H_SYNC_GEN_0, 3, val);
++
++	/*
++	 * Quirk requirement for exynos HDMI IP design,
++	 * 2 pixels less than the actual calculation for hsync_start
++	 * and end.
++	 */
++
++	/* Following values & calculations differ for different type of modes */
++	if (m->flags & DRM_MODE_FLAG_INTERLACE) {
++		val = ((m->vsync_end - m->vdisplay) / 2);
++		val |= ((m->vsync_start - m->vdisplay) / 2) << 12;
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_1_0, 3, val);
++
++		val = m->vtotal / 2;
++		val |= ((m->vtotal - m->vdisplay) / 2) << 11;
++		hdmi_reg_writev(hdata, HDMI_V13_V_BLANK_0, 3, val);
++
++		val = (m->vtotal +
++			((m->vsync_end - m->vsync_start) * 4) + 5) / 2;
++		val |= m->vtotal << 11;
++		hdmi_reg_writev(hdata, HDMI_V13_V_BLANK_F_0, 3, val);
++
++		val = ((m->vtotal / 2) + 7);
++		val |= ((m->vtotal / 2) + 2) << 12;
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_2_0, 3, val);
++
++		val = ((m->htotal / 2) + (m->hsync_start - m->hdisplay));
++		val |= ((m->htotal / 2) +
++			(m->hsync_start - m->hdisplay)) << 12;
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_3_0, 3, val);
++
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST_L, 2,
++				(m->vtotal - m->vdisplay) / 2);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_SZ_L, 2, m->vdisplay / 2);
++
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST2_L, 2, 0x249);
++	} else {
++		val = m->vtotal;
++		val |= (m->vtotal - m->vdisplay) << 11;
++		hdmi_reg_writev(hdata, HDMI_V13_V_BLANK_0, 3, val);
++
++		hdmi_reg_writev(hdata, HDMI_V13_V_BLANK_F_0, 3, 0);
++
++		val = (m->vsync_end - m->vdisplay);
++		val |= ((m->vsync_start - m->vdisplay) << 12);
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_1_0, 3, val);
++
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_2_0, 3, 0x1001);
++		hdmi_reg_writev(hdata, HDMI_V13_V_SYNC_GEN_3_0, 3, 0x1001);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST_L, 2,
++				m->vtotal - m->vdisplay);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_SZ_L, 2, m->vdisplay);
++	}
++
++	hdmi_reg_writev(hdata, HDMI_TG_H_FSZ_L, 2, m->htotal);
++	hdmi_reg_writev(hdata, HDMI_TG_HACT_ST_L, 2, m->htotal - m->hdisplay);
++	hdmi_reg_writev(hdata, HDMI_TG_HACT_SZ_L, 2, m->hdisplay);
++	hdmi_reg_writev(hdata, HDMI_TG_V_FSZ_L, 2, m->vtotal);
++}
++
++static void hdmi_v14_mode_apply(struct hdmi_context *hdata)
++{
++	struct drm_display_mode *m = &hdata->encoder.crtc->state->mode;
++	struct drm_display_mode *am =
++				&hdata->encoder.crtc->state->adjusted_mode;
++	int hquirk = 0;
++
++	/*
++	 * In case video mode coming from CRTC differs from requested one HDMI
++	 * sometimes is able to almost properly perform conversion - only
++	 * first line is distorted.
++	 */
++	if ((m->vdisplay != am->vdisplay) &&
++	    (m->hdisplay == 1280 || m->hdisplay == 1024 || m->hdisplay == 1366))
++		hquirk = 258;
++
++	hdmi_reg_writev(hdata, HDMI_H_BLANK_0, 2, m->htotal - m->hdisplay);
++	hdmi_reg_writev(hdata, HDMI_V_LINE_0, 2, m->vtotal);
++	hdmi_reg_writev(hdata, HDMI_H_LINE_0, 2, m->htotal);
++	hdmi_reg_writev(hdata, HDMI_HSYNC_POL, 1,
++			(m->flags & DRM_MODE_FLAG_NHSYNC) ? 1 : 0);
++	hdmi_reg_writev(hdata, HDMI_VSYNC_POL, 1,
++			(m->flags & DRM_MODE_FLAG_NVSYNC) ? 1 : 0);
++	hdmi_reg_writev(hdata, HDMI_INT_PRO_MODE, 1,
++			(m->flags & DRM_MODE_FLAG_INTERLACE) ? 1 : 0);
++
++	/*
++	 * Quirk requirement for exynos 5 HDMI IP design,
++	 * 2 pixels less than the actual calculation for hsync_start
++	 * and end.
++	 */
++
++	/* Following values & calculations differ for different type of modes */
++	if (m->flags & DRM_MODE_FLAG_INTERLACE) {
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_BEF_2_0, 2,
++			(m->vsync_end - m->vdisplay) / 2);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_BEF_1_0, 2,
++			(m->vsync_start - m->vdisplay) / 2);
++		hdmi_reg_writev(hdata, HDMI_V2_BLANK_0, 2, m->vtotal / 2);
++		hdmi_reg_writev(hdata, HDMI_V1_BLANK_0, 2,
++				(m->vtotal - m->vdisplay) / 2);
++		hdmi_reg_writev(hdata, HDMI_V_BLANK_F0_0, 2,
++				m->vtotal - m->vdisplay / 2);
++		hdmi_reg_writev(hdata, HDMI_V_BLANK_F1_0, 2, m->vtotal);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_2_0, 2,
++				(m->vtotal / 2) + 7);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_1_0, 2,
++				(m->vtotal / 2) + 2);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_2_0, 2,
++			(m->htotal / 2) + (m->hsync_start - m->hdisplay));
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_1_0, 2,
++			(m->htotal / 2) + (m->hsync_start - m->hdisplay));
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST_L, 2,
++				(m->vtotal - m->vdisplay) / 2);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_SZ_L, 2, m->vdisplay / 2);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST2_L, 2,
++				m->vtotal - m->vdisplay / 2);
++		hdmi_reg_writev(hdata, HDMI_TG_VSYNC2_L, 2,
++				(m->vtotal / 2) + 1);
++		hdmi_reg_writev(hdata, HDMI_TG_VSYNC_BOT_HDMI_L, 2,
++				(m->vtotal / 2) + 1);
++		hdmi_reg_writev(hdata, HDMI_TG_FIELD_BOT_HDMI_L, 2,
++				(m->vtotal / 2) + 1);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST3_L, 2, 0x0);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST4_L, 2, 0x0);
++	} else {
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_BEF_2_0, 2,
++			m->vsync_end - m->vdisplay);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_BEF_1_0, 2,
++			m->vsync_start - m->vdisplay);
++		hdmi_reg_writev(hdata, HDMI_V2_BLANK_0, 2, m->vtotal);
++		hdmi_reg_writev(hdata, HDMI_V1_BLANK_0, 2,
++				m->vtotal - m->vdisplay);
++		hdmi_reg_writev(hdata, HDMI_V_BLANK_F0_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_V_BLANK_F1_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_2_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_1_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_2_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_1_0, 2, 0xffff);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_ST_L, 2,
++				m->vtotal - m->vdisplay);
++		hdmi_reg_writev(hdata, HDMI_TG_VACT_SZ_L, 2, m->vdisplay);
++	}
++
++	hdmi_reg_writev(hdata, HDMI_H_SYNC_START_0, 2,
++			m->hsync_start - m->hdisplay - 2);
++	hdmi_reg_writev(hdata, HDMI_H_SYNC_END_0, 2,
++			m->hsync_end - m->hdisplay - 2);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_1_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_2_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_3_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_4_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_5_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_VACT_SPACE_6_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_BLANK_F2_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_BLANK_F3_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_BLANK_F4_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_BLANK_F5_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_3_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_4_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_5_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_6_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_3_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_4_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_5_0, 2, 0xffff);
++	hdmi_reg_writev(hdata, HDMI_V_SYNC_LINE_AFT_PXL_6_0, 2, 0xffff);
++
++	hdmi_reg_writev(hdata, HDMI_TG_H_FSZ_L, 2, m->htotal);
++	hdmi_reg_writev(hdata, HDMI_TG_HACT_ST_L, 2,
++					m->htotal - m->hdisplay - hquirk);
++	hdmi_reg_writev(hdata, HDMI_TG_HACT_SZ_L, 2, m->hdisplay + hquirk);
++	hdmi_reg_writev(hdata, HDMI_TG_V_FSZ_L, 2, m->vtotal);
++	if (hdata->drv_data == &exynos5433_hdmi_driver_data)
++		hdmi_reg_writeb(hdata, HDMI_TG_DECON_EN, 1);
++}
++
++static void hdmi_mode_apply(struct hdmi_context *hdata)
++{
++	if (hdata->drv_data->type == HDMI_TYPE13)
++		hdmi_v13_mode_apply(hdata);
++	else
++		hdmi_v14_mode_apply(hdata);
++
++	hdmi_start(hdata, true);
++}
++
++static void hdmiphy_conf_reset(struct hdmi_context *hdata)
++{
++	hdmi_reg_writemask(hdata, HDMI_CORE_RSTOUT, 0, 1);
++	usleep_range(10000, 12000);
++	hdmi_reg_writemask(hdata, HDMI_CORE_RSTOUT, ~0, 1);
++	usleep_range(10000, 12000);
++	hdmi_reg_writemask(hdata, HDMI_PHY_RSTOUT, ~0, HDMI_PHY_SW_RSTOUT);
++	usleep_range(10000, 12000);
++	hdmi_reg_writemask(hdata, HDMI_PHY_RSTOUT, 0, HDMI_PHY_SW_RSTOUT);
++	usleep_range(10000, 12000);
++}
++
++static void hdmiphy_enable_mode_set(struct hdmi_context *hdata, bool enable)
++{
++	u8 v = enable ? HDMI_PHY_ENABLE_MODE_SET : HDMI_PHY_DISABLE_MODE_SET;
++
++	if (hdata->drv_data == &exynos5433_hdmi_driver_data)
++		writel(v, hdata->regs_hdmiphy + HDMIPHY5433_MODE_SET_DONE);
++}
++
++static void hdmiphy_conf_apply(struct hdmi_context *hdata)
++{
++	struct drm_display_mode *m = &hdata->encoder.crtc->state->mode;
++	int ret;
++	const u8 *phy_conf;
++
++	ret = hdmi_find_phy_conf(hdata, m->clock * 1000);
++	if (ret < 0) {
++		DRM_DEV_ERROR(hdata->dev, "failed to find hdmiphy conf\n");
++		return;
++	}
++	phy_conf = hdata->drv_data->phy_confs.data[ret].conf;
++
++	hdmi_clk_set_parents(hdata, false);
++
++	hdmiphy_conf_reset(hdata);
++
++	hdmiphy_enable_mode_set(hdata, true);
++	ret = hdmiphy_reg_write_buf(hdata, 0, phy_conf, 32);
++	if (ret) {
++		DRM_DEV_ERROR(hdata->dev, "failed to configure hdmiphy\n");
++		return;
++	}
++	hdmiphy_enable_mode_set(hdata, false);
++	hdmi_clk_set_parents(hdata, true);
++	usleep_range(10000, 12000);
++	hdmiphy_wait_for_pll(hdata);
++}
++
++/* Should be called with hdata->mutex mutex held */
++static void hdmi_conf_apply(struct hdmi_context *hdata)
++{
++	hdmi_start(hdata, false);
++	hdmi_conf_init(hdata);
++	/* S5PV210_SW_HPD_PLUGGED: assert internal SW HPD since GPH1_5 is used as GPIO/EINT */
++	writel(BIT(1) | BIT(0), hdata->regs + 0x10030);
++	hdmi_audio_config(hdata);
++	hdmi_mode_apply(hdata);
++	hdmi_audio_control(hdata);
++}
++
++static void hdmi_set_refclk(struct hdmi_context *hdata, bool on)
++{
++	if (!hdata->sysreg)
++		return;
++
++	regmap_update_bits(hdata->sysreg, EXYNOS5433_SYSREG_DISP_HDMI_PHY,
++			   SYSREG_HDMI_REFCLK_INT_CLK, on ? ~0 : 0);
++}
++
++/* Should be called with hdata->mutex mutex held. */
++static void s5pv210_tv_power_on(struct regmap *pmu)
++{
++	unsigned int stat = 0;
++	int timeout = 100;
++
++	if (!pmu || IS_ERR(pmu))
++		return;
++	regmap_update_bits(pmu, 0x6804, BIT(0), BIT(0));
++	regmap_update_bits(pmu, 0x4010, BIT(4), BIT(4));
++	while (timeout--) {
++		regmap_read(pmu, 0x4204, &stat);
++		if (stat & BIT(4))
++			break;
++		usleep_range(1000, 1500);
++	}
++}
++
++static void hdmiphy_enable(struct hdmi_context *hdata)
++{
++	int ret;
++
++	if (hdata->powered)
++		return;
++
++	ret = pm_runtime_resume_and_get(hdata->dev);
++	if (ret < 0) {
++		dev_err(hdata->dev, "failed to enable HDMIPHY device.\n");
++		return;
++	}
++
++	if (regulator_bulk_enable(ARRAY_SIZE(supply), hdata->regul_bulk))
++		DRM_DEV_DEBUG_KMS(hdata->dev,
++				  "failed to enable regulator bulk\n");
++
++	s5pv210_tv_power_on(hdata->pmureg);
++
++	hdmi_set_refclk(hdata, true);
++
++	hdmi_reg_writemask(hdata, HDMI_PHY_CON_0, 0, HDMI_PHY_POWER_OFF_EN);
++
++	hdmiphy_conf_apply(hdata);
++
++	hdata->powered = true;
++}
++
++/* Should be called with hdata->mutex mutex held. */
++static void hdmiphy_disable(struct hdmi_context *hdata)
++{
++	if (!hdata->powered)
++		return;
++
++	hdmi_reg_writemask(hdata, HDMI_CON_0, 0, HDMI_EN);
++
++	hdmi_reg_writemask(hdata, HDMI_PHY_CON_0, ~0, HDMI_PHY_POWER_OFF_EN);
++
++	hdmi_set_refclk(hdata, false);
++
++	regmap_update_bits(hdata->pmureg, 0x6804, PMU_HDMI_PHY_ENABLE_BIT, 0);
++
++	regulator_bulk_disable(ARRAY_SIZE(supply), hdata->regul_bulk);
++
++	pm_runtime_put_sync(hdata->dev);
++
++	hdata->powered = false;
++}
++
++static void hdmi_enable(struct drm_encoder *encoder)
++{
++	struct hdmi_context *hdata = encoder_to_hdmi(encoder);
++
++	mutex_lock(&hdata->mutex);
++
++	hdmiphy_enable(hdata);
++	hdmi_conf_apply(hdata);
++
++	mutex_unlock(&hdata->mutex);
++}
++
++static void hdmi_disable(struct drm_encoder *encoder)
++{
++	struct hdmi_context *hdata = encoder_to_hdmi(encoder);
++
++	mutex_lock(&hdata->mutex);
++
++	if (hdata->powered) {
++		/*
++		 * The SFRs of VP and Mixer are updated by Vertical Sync of
++		 * Timing generator which is a part of HDMI so the sequence
++		 * to disable TV Subsystem should be as following,
++		 *	VP -> Mixer -> HDMI
++		 *
++		 * To achieve such sequence HDMI is disabled together with
++		 * HDMI PHY, via pipe clock callback.
++		 */
++		mutex_unlock(&hdata->mutex);
++		cancel_delayed_work(&hdata->hotplug_work);
++		if (hdata->notifier)
++			cec_notifier_phys_addr_invalidate(hdata->notifier);
++		return;
++	}
++
++	mutex_unlock(&hdata->mutex);
++}
++
++static const struct drm_encoder_funcs exynos_hdmi_encoder_funcs = {
++	.destroy = drm_encoder_cleanup,
++};
++
++static const struct drm_encoder_helper_funcs exynos_hdmi_encoder_helper_funcs = {
++	.mode_fixup	= hdmi_mode_fixup,
++	.enable		= hdmi_enable,
++	.disable	= hdmi_disable,
++};
++
++static void hdmi_audio_shutdown(struct device *dev, void *data)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++
++	mutex_lock(&hdata->mutex);
++
++	hdata->audio.mute = true;
++
++	if (hdata->powered)
++		hdmi_audio_control(hdata);
++
++	mutex_unlock(&hdata->mutex);
++}
++
++static int hdmi_audio_hw_params(struct device *dev, void *data,
++				struct hdmi_codec_daifmt *daifmt,
++				struct hdmi_codec_params *params)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++
++	if (daifmt->fmt != HDMI_I2S || daifmt->bit_clk_inv ||
++	    daifmt->frame_clk_inv || daifmt->bit_clk_provider ||
++	    daifmt->frame_clk_provider) {
++		dev_err(dev, "%s: Bad flags %d %d %d %d\n", __func__,
++			daifmt->bit_clk_inv, daifmt->frame_clk_inv,
++			daifmt->bit_clk_provider,
++			daifmt->frame_clk_provider);
++		return -EINVAL;
++	}
++
++	mutex_lock(&hdata->mutex);
++
++	hdata->audio.params = *params;
++
++	if (hdata->powered) {
++		hdmi_audio_config(hdata);
++		hdmi_audio_infoframe_apply(hdata);
++	}
++
++	mutex_unlock(&hdata->mutex);
++
++	return 0;
++}
++
++static int hdmi_audio_mute(struct device *dev, void *data,
++			   bool mute, int direction)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++
++	mutex_lock(&hdata->mutex);
++
++	hdata->audio.mute = mute;
++
++	if (hdata->powered)
++		hdmi_audio_control(hdata);
++
++	mutex_unlock(&hdata->mutex);
++
++	return 0;
++}
++
++static int hdmi_audio_get_eld(struct device *dev, void *data, uint8_t *buf,
++			      size_t len)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++	struct drm_connector *connector = &hdata->connector;
++
++	mutex_lock(&connector->eld_mutex);
++	memcpy(buf, connector->eld, min(sizeof(connector->eld), len));
++	mutex_unlock(&connector->eld_mutex);
++
++	return 0;
++}
++
++static const struct hdmi_codec_ops audio_codec_ops = {
++	.hw_params = hdmi_audio_hw_params,
++	.audio_shutdown = hdmi_audio_shutdown,
++	.mute_stream = hdmi_audio_mute,
++	.get_eld = hdmi_audio_get_eld,
++};
++
++static int hdmi_register_audio_device(struct hdmi_context *hdata)
++{
++	struct hdmi_codec_pdata codec_data = {
++		.ops = &audio_codec_ops,
++		.max_i2s_channels = 6,
++		.i2s = 1,
++		.no_capture_mute = 1,
++	};
++
++	hdata->audio.pdev = platform_device_register_data(
++		hdata->dev, HDMI_CODEC_DRV_NAME, PLATFORM_DEVID_AUTO,
++		&codec_data, sizeof(codec_data));
++
++	return PTR_ERR_OR_ZERO(hdata->audio.pdev);
++}
++
++static void hdmi_hotplug_work_func(struct work_struct *work)
++{
++	struct hdmi_context *hdata;
++
++	hdata = container_of(work, struct hdmi_context, hotplug_work.work);
++
++	if (hdata->drm_dev)
++		drm_helper_hpd_irq_event(hdata->drm_dev);
++}
++
++static irqreturn_t hdmi_irq_thread(int irq, void *arg)
++{
++	struct hdmi_context *hdata = arg;
++
++	mod_delayed_work(system_percpu_wq, &hdata->hotplug_work,
++			msecs_to_jiffies(HOTPLUG_DEBOUNCE_MS));
++
++	return IRQ_HANDLED;
++}
++
++static int hdmi_clks_get(struct hdmi_context *hdata,
++			 const struct string_array_spec *names,
++			 struct clk **clks)
++{
++	struct device *dev = hdata->dev;
++	int i;
++
++	for (i = 0; i < names->count; ++i) {
++		struct clk *clk = devm_clk_get(dev, names->data[i]);
++
++		if (IS_ERR(clk)) {
++			int ret = PTR_ERR(clk);
++
++			dev_err(dev, "Cannot get clock %s, %d\n",
++				names->data[i], ret);
++
++			return ret;
++		}
++
++		clks[i] = clk;
++	}
++
++	return 0;
++}
++
++static int hdmi_clk_init(struct hdmi_context *hdata)
++{
++	const struct hdmi_driver_data *drv_data = hdata->drv_data;
++	int count = drv_data->clk_gates.count + drv_data->clk_muxes.count;
++	struct device *dev = hdata->dev;
++	struct clk **clks;
++	int ret;
++
++	if (!count)
++		return 0;
++
++	clks = devm_kcalloc(dev, count, sizeof(*clks), GFP_KERNEL);
++	if (!clks)
++		return -ENOMEM;
++
++	hdata->clk_gates = clks;
++	hdata->clk_muxes = clks + drv_data->clk_gates.count;
++
++	ret = hdmi_clks_get(hdata, &drv_data->clk_gates, hdata->clk_gates);
++	if (ret)
++		return ret;
++
++	return hdmi_clks_get(hdata, &drv_data->clk_muxes, hdata->clk_muxes);
++}
++
++
++static void hdmiphy_clk_enable(struct exynos_drm_clk *clk, bool enable)
++{
++	struct hdmi_context *hdata = container_of(clk, struct hdmi_context,
++						  phy_clk);
++	mutex_lock(&hdata->mutex);
++
++	if (enable)
++		hdmiphy_enable(hdata);
++	else
++		hdmiphy_disable(hdata);
++
++	mutex_unlock(&hdata->mutex);
++}
++
++static int hdmi_bridge_init(struct hdmi_context *hdata)
++{
++	struct device *dev = hdata->dev;
++	struct device_node *ep, *np;
++
++	ep = of_graph_get_endpoint_by_regs(dev->of_node, 1, -1);
++	if (!ep)
++		return 0;
++
++	np = of_graph_get_remote_port_parent(ep);
++	of_node_put(ep);
++	if (!np) {
++		DRM_DEV_ERROR(dev, "failed to get remote port parent");
++		return -EINVAL;
++	}
++
++	hdata->bridge = of_drm_find_and_get_bridge(np);
++	of_node_put(np);
++
++	if (!hdata->bridge)
++		return -EPROBE_DEFER;
++
++	return 0;
++}
++
++static int hdmi_resources_init(struct hdmi_context *hdata)
++{
++	struct device *dev = hdata->dev;
++	int i, ret;
++
++	DRM_DEV_DEBUG_KMS(dev, "HDMI resource init\n");
++
++	hdata->hpd_gpio = devm_gpiod_get(dev, "hpd", GPIOD_IN);
++	if (IS_ERR(hdata->hpd_gpio)) {
++		DRM_DEV_ERROR(dev, "cannot get hpd gpio property\n");
++		return PTR_ERR(hdata->hpd_gpio);
++	}
++
++	hdata->irq = gpiod_to_irq(hdata->hpd_gpio);
++	if (hdata->irq < 0) {
++		DRM_DEV_ERROR(dev, "failed to get GPIO irq\n");
++		return  hdata->irq;
++	}
++
++	ret = hdmi_clk_init(hdata);
++	if (ret)
++		return ret;
++
++	hdata->clk_mout_mixer = devm_clk_get_optional(dev, "mout_mixer");
++	hdata->clk_mout_dac   = devm_clk_get_optional(dev, "mout_dac");
++	ret = hdmi_clk_set_parents(hdata, false);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(supply); ++i)
++		hdata->regul_bulk[i].supply = supply[i];
++
++	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(supply), hdata->regul_bulk);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to get regulators\n");
++
++	hdata->reg_hdmi_en = devm_regulator_get_optional(dev, "hdmi-en");
++
++	if (PTR_ERR(hdata->reg_hdmi_en) != -ENODEV)
++		if (IS_ERR(hdata->reg_hdmi_en))
++			return PTR_ERR(hdata->reg_hdmi_en);
++
++	return hdmi_bridge_init(hdata);
++}
++
++static const struct of_device_id hdmi_match_types[] = {
++	{
++		.compatible = "samsung,s5pv210-hdmi",
++		.data = &exynos4210_hdmi_driver_data,
++	}, {
++		.compatible = "samsung,exynos4212-hdmi",
++		.data = &exynos4212_hdmi_driver_data,
++	}, {
++		.compatible = "samsung,exynos5420-hdmi",
++		.data = &exynos5420_hdmi_driver_data,
++	}, {
++		.compatible = "samsung,exynos5433-hdmi",
++		.data = &exynos5433_hdmi_driver_data,
++	}, {
++		/* end node */
++	}
++};
++MODULE_DEVICE_TABLE (of, hdmi_match_types);
++
++static int hdmi_bind(struct device *dev, struct device *master, void *data)
++{
++	struct drm_device *drm_dev = data;
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++	struct drm_encoder *encoder = &hdata->encoder;
++	struct exynos_drm_crtc *crtc;
++	int ret;
++
++	hdata->drm_dev = drm_dev;
++
++	hdata->phy_clk.enable = hdmiphy_clk_enable;
++
++	ret = drm_encoder_init(drm_dev, encoder, &exynos_hdmi_encoder_funcs,
++			       DRM_MODE_ENCODER_TMDS, NULL);
++	if (ret) {
++		DRM_DEV_ERROR(dev, "failed to initialize encoder ret = %d\n",
++			      ret);
++		return ret;
++	}
++
++	drm_encoder_helper_add(encoder, &exynos_hdmi_encoder_helper_funcs);
++
++	ret = exynos_drm_set_possible_crtcs(encoder, EXYNOS_DISPLAY_TYPE_HDMI);
++	if (ret < 0)
++		return ret;
++
++	crtc = exynos_drm_crtc_get_by_type(drm_dev, EXYNOS_DISPLAY_TYPE_HDMI);
++	if (IS_ERR(crtc))
++		return PTR_ERR(crtc);
++	crtc->pipe_clk = &hdata->phy_clk;
++
++	ret = hdmi_create_connector(encoder);
++	if (ret) {
++		DRM_DEV_ERROR(dev, "failed to create connector ret = %d\n",
++			      ret);
++		drm_encoder_cleanup(encoder);
++		return ret;
++	}
++
++	return 0;
++}
++
++static void hdmi_unbind(struct device *dev, struct device *master, void *data)
++{
++}
++
++static const struct component_ops hdmi_component_ops = {
++	.bind	= hdmi_bind,
++	.unbind = hdmi_unbind,
++};
++
++static int hdmi_get_ddc_adapter(struct hdmi_context *hdata)
++{
++	const char *compatible_str = "samsung,exynos4210-hdmiddc";
++	struct device_node *np;
++	struct i2c_adapter *adpt;
++
++	np = of_find_compatible_node(NULL, NULL, compatible_str);
++	if (np)
++		np = of_get_next_parent(np);
++	else
++		np = of_parse_phandle(hdata->dev->of_node, "ddc", 0);
++
++	if (!np) {
++		DRM_DEV_ERROR(hdata->dev,
++			      "Failed to find ddc node in device tree\n");
++		return -ENODEV;
++	}
++
++	adpt = of_get_i2c_adapter_by_node(np);
++	of_node_put(np);
++
++	if (!adpt) {
++		DRM_INFO("Failed to get ddc i2c adapter by node\n");
++		return -EPROBE_DEFER;
++	}
++
++	hdata->ddc_adpt = adpt;
++
++	return 0;
++}
++
++static int hdmi_get_phy_io(struct hdmi_context *hdata)
++{
++	const char *compatible_str = "samsung,exynos4212-hdmiphy";
++	struct device_node *np __free(device_node) =
++		of_find_compatible_node(NULL, NULL, compatible_str);
++
++	if (!np) {
++		np = of_parse_phandle(hdata->dev->of_node, "phy", 0);
++		if (!np) {
++			DRM_DEV_ERROR(hdata->dev,
++				      "Failed to find hdmiphy node in device tree\n");
++			return -ENODEV;
++		}
++	}
++
++	if (hdata->drv_data->is_apb_phy) {
++		hdata->regs_hdmiphy = of_iomap(np, 0);
++		if (!hdata->regs_hdmiphy) {
++			DRM_DEV_ERROR(hdata->dev,
++				      "failed to ioremap hdmi phy\n");
++			return -ENOMEM;
++		}
++	} else {
++		hdata->hdmiphy_port = of_find_i2c_device_by_node(np);
++		if (!hdata->hdmiphy_port) {
++			DRM_INFO("Failed to get hdmi phy i2c client\n");
++			return -EPROBE_DEFER;
++		}
++	}
++
++	return 0;
++}
++
++static int hdmi_probe(struct platform_device *pdev)
++{
++	struct hdmi_audio_infoframe *audio_infoframe;
++	struct device *dev = &pdev->dev;
++	struct hdmi_context *hdata;
++	int ret;
++
++	hdata = devm_kzalloc(dev, sizeof(struct hdmi_context), GFP_KERNEL);
++	if (!hdata)
++		return -ENOMEM;
++
++	hdata->drv_data = of_device_get_match_data(dev);
++
++	platform_set_drvdata(pdev, hdata);
++
++	hdata->dev = dev;
++
++	mutex_init(&hdata->mutex);
++
++	ret = hdmi_resources_init(hdata);
++	if (ret) {
++		if (ret != -EPROBE_DEFER)
++			DRM_DEV_ERROR(dev, "hdmi_resources_init failed\n");
++		return ret;
++	}
++
++	hdata->regs = devm_platform_ioremap_resource(pdev, 0);
++	if (IS_ERR(hdata->regs)) {
++		ret = PTR_ERR(hdata->regs);
++		goto err_bridge;
++	}
++
++	ret = hdmi_get_ddc_adapter(hdata);
++	if (ret)
++		goto err_bridge;
++
++	ret = hdmi_get_phy_io(hdata);
++	if (ret)
++		goto err_ddc;
++
++	INIT_DELAYED_WORK(&hdata->hotplug_work, hdmi_hotplug_work_func);
++
++	ret = devm_request_threaded_irq(dev, hdata->irq, NULL,
++			hdmi_irq_thread, IRQF_TRIGGER_RISING |
++			IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
++			"hdmi", hdata);
++	if (ret) {
++		DRM_DEV_ERROR(dev, "failed to register hdmi interrupt\n");
++		goto err_hdmiphy;
++	}
++
++	hdata->pmureg = syscon_regmap_lookup_by_phandle(dev->of_node,
++			"samsung,syscon-phandle");
++	if (IS_ERR(hdata->pmureg)) {
++		DRM_DEV_ERROR(dev, "syscon regmap lookup failed.\n");
++		ret = -EPROBE_DEFER;
++		goto err_hdmiphy;
++	}
++
++	if (hdata->drv_data->has_sysreg) {
++		hdata->sysreg = syscon_regmap_lookup_by_phandle(dev->of_node,
++				"samsung,sysreg-phandle");
++		if (IS_ERR(hdata->sysreg)) {
++			DRM_DEV_ERROR(dev, "sysreg regmap lookup failed.\n");
++			ret = -EPROBE_DEFER;
++			goto err_hdmiphy;
++		}
++	}
++
++	if (!IS_ERR(hdata->reg_hdmi_en)) {
++		ret = regulator_enable(hdata->reg_hdmi_en);
++		if (ret) {
++			DRM_DEV_ERROR(dev,
++			      "failed to enable hdmi-en regulator\n");
++			goto err_hdmiphy;
++		}
++	}
++
++	pm_runtime_enable(dev);
++
++	audio_infoframe = &hdata->audio.infoframe;
++	hdmi_audio_infoframe_init(audio_infoframe);
++	audio_infoframe->coding_type = HDMI_AUDIO_CODING_TYPE_STREAM;
++	audio_infoframe->sample_size = HDMI_AUDIO_SAMPLE_SIZE_STREAM;
++	audio_infoframe->sample_frequency = HDMI_AUDIO_SAMPLE_FREQUENCY_STREAM;
++	audio_infoframe->channels = 2;
++
++	ret = hdmi_register_audio_device(hdata);
++	if (ret)
++		goto err_rpm_disable;
++
++	ret = component_add(&pdev->dev, &hdmi_component_ops);
++	if (ret)
++		goto err_unregister_audio;
++
++	return ret;
++
++err_unregister_audio:
++	platform_device_unregister(hdata->audio.pdev);
++
++err_rpm_disable:
++	pm_runtime_disable(dev);
++	if (!IS_ERR(hdata->reg_hdmi_en))
++		regulator_disable(hdata->reg_hdmi_en);
++err_hdmiphy:
++	if (hdata->hdmiphy_port)
++		put_device(&hdata->hdmiphy_port->dev);
++	if (hdata->regs_hdmiphy)
++		iounmap(hdata->regs_hdmiphy);
++err_ddc:
++	i2c_put_adapter(hdata->ddc_adpt);
++err_bridge:
++	drm_bridge_put(hdata->bridge);
++
++	return ret;
++}
++
++static void hdmi_remove(struct platform_device *pdev)
++{
++	struct hdmi_context *hdata = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&hdata->hotplug_work);
++
++	component_del(&pdev->dev, &hdmi_component_ops);
++	platform_device_unregister(hdata->audio.pdev);
++
++	pm_runtime_disable(&pdev->dev);
++
++	if (!IS_ERR(hdata->reg_hdmi_en))
++		regulator_disable(hdata->reg_hdmi_en);
++
++	if (hdata->hdmiphy_port)
++		put_device(&hdata->hdmiphy_port->dev);
++
++	if (hdata->regs_hdmiphy)
++		iounmap(hdata->regs_hdmiphy);
++
++	i2c_put_adapter(hdata->ddc_adpt);
++
++	drm_bridge_put(hdata->bridge);
++
++	mutex_destroy(&hdata->mutex);
++}
++
++static int __maybe_unused exynos_hdmi_suspend(struct device *dev)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++
++	hdmi_clk_disable_gates(hdata);
++
++	return 0;
++}
++
++static int __maybe_unused exynos_hdmi_resume(struct device *dev)
++{
++	struct hdmi_context *hdata = dev_get_drvdata(dev);
++	int ret;
++
++	ret = hdmi_clk_enable_gates(hdata);
++	if (ret < 0)
++		return ret;
++
++	return 0;
++}
++
++static const struct dev_pm_ops exynos_hdmi_pm_ops = {
++	SET_RUNTIME_PM_OPS(exynos_hdmi_suspend, exynos_hdmi_resume, NULL)
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++				pm_runtime_force_resume)
++};
++
++struct platform_driver s5pv210_hdmi_driver = {
++	.probe		= hdmi_probe,
++	.remove		= hdmi_remove,
++	.driver		= {
++		.name	= "exynos-hdmi",
++		.pm	= &exynos_hdmi_pm_ops,
++		.of_match_table = hdmi_match_types,
 +	},
-+	.probe = gt80x_probe,
-+	.id_table = gt80x_id,
 +};
-+module_i2c_driver(gt80x_driver);
+diff --git a/drivers/gpu/drm/exynos/s5pv210_mixer.c b/drivers/gpu/drm/exynos/s5pv210_mixer.c
+--- /dev/null
++++ b/drivers/gpu/drm/exynos/s5pv210_mixer.c
+@@ -0,0 +1,1363 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++/*
++ * Copyright (C) 2011 Samsung Electronics Co.Ltd
++ * Authors:
++ * Seung-Woo Kim <sw0312.kim@samsung.com>
++ *	Inki Dae <inki.dae@samsung.com>
++ *	Joonyoung Shim <jy0922.shim@samsung.com>
++ *
++ * Based on drivers/media/video/s5p-tv/mixer_reg.c
++ */
 +
-+MODULE_DESCRIPTION("Goodix GT80x I2C Touchscreen Driver");
-+MODULE_LICENSE("GPL");
++#include <linux/clk.h>
++#include <linux/component.h>
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/interrupt.h>
++#include <linux/irq.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++#include <linux/of.h>
++#include <linux/platform_device.h>
++#include <linux/mfd/syscon.h>
++#include <linux/regmap.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++#include <linux/spinlock.h>
++#include <linux/wait.h>
++
++#include <drm/drm_blend.h>
++#include <drm/drm_edid.h>
++#include <drm/drm_fourcc.h>
++#include <drm/drm_framebuffer.h>
++#include <drm/drm_print.h>
++#include <drm/drm_vblank.h>
++#include <drm/exynos_drm.h>
++
++#include "exynos_drm_crtc.h"
++#include "exynos_drm_drv.h"
++#include "exynos_drm_fb.h"
++#include "exynos_drm_plane.h"
++#include "regs-mixer.h"
++#include "regs-vp.h"
++
++#define MIXER_WIN_NR		3
++#define VP_DEFAULT_WIN		2
++
++/*
++ * Mixer color space conversion coefficient triplet.
++ * Used for CSC from RGB to YCbCr.
++ * Each coefficient is a 10-bit fixed point number with
++ * sign and no integer part, i.e.
++ * [0:8] = fractional part (representing a value y = x / 2^9)
++ * [9] = sign
++ * Negative values are encoded with two's complement.
++ */
++#define MXR_CSC_C(x) ((int)((x) * 512.0) & 0x3ff)
++#define MXR_CSC_CT(a0, a1, a2) \
++  ((MXR_CSC_C(a0) << 20) | (MXR_CSC_C(a1) << 10) | (MXR_CSC_C(a2) << 0))
++
++/* YCbCr value, used for mixer background color configuration. */
++#define MXR_YCBCR_VAL(y, cb, cr) (((y) << 16) | ((cb) << 8) | ((cr) << 0))
++
++/* The pixelformats that are natively supported by the mixer. */
++#define MXR_FORMAT_RGB565	4
++#define MXR_FORMAT_ARGB1555	5
++#define MXR_FORMAT_ARGB4444	6
++#define MXR_FORMAT_ARGB8888	7
++
++enum mixer_version_id {
++	MXR_VER_0_0_0_16,
++	MXR_VER_16_0_33_0,
++	MXR_VER_128_0_0_184,
++};
++
++enum mixer_flag_bits {
++	MXR_BIT_POWERED,
++	MXR_BIT_VSYNC,
++	MXR_BIT_INTERLACE,
++	MXR_BIT_VP_ENABLED,
++	MXR_BIT_HAS_SCLK,
++};
++
++static const uint32_t mixer_formats[] = {
++	DRM_FORMAT_XRGB4444,
++	DRM_FORMAT_ARGB4444,
++	DRM_FORMAT_XRGB1555,
++	DRM_FORMAT_ARGB1555,
++	DRM_FORMAT_RGB565,
++	DRM_FORMAT_XRGB8888,
++	DRM_FORMAT_ARGB8888,
++};
++
++static const uint32_t vp_formats[] = {
++	DRM_FORMAT_NV12,
++	DRM_FORMAT_NV21,
++};
++
++struct mixer_context {
++	struct platform_device *pdev;
++	struct device		*dev;
++	struct drm_device	*drm_dev;
++	void			*dma_priv;
++	struct exynos_drm_crtc	*crtc;
++	struct exynos_drm_plane	planes[MIXER_WIN_NR];
++	unsigned long		flags;
++
++	int			irq;
++	void __iomem		*mixer_regs;
++	void __iomem		*vp_regs;
++	spinlock_t		reg_slock;
++	struct clk		*mixer;
++	struct clk		*vp;
++	struct clk		*hdmi;
++	struct clk		*sclk_mixer;
++	struct clk		*sclk_hdmi;
++	struct clk		*mout_mixer;
++	enum mixer_version_id	mxr_ver;
++	int			scan_value;
++};
++
++struct mixer_drv_data {
++	enum mixer_version_id	version;
++	bool					is_vp_enabled;
++	bool					has_sclk;
++};
++
++static const struct exynos_drm_plane_config plane_configs[MIXER_WIN_NR] = {
++	{
++		.zpos = 0,
++		.type = DRM_PLANE_TYPE_PRIMARY,
++		.pixel_formats = mixer_formats,
++		.num_pixel_formats = ARRAY_SIZE(mixer_formats),
++		.capabilities = EXYNOS_DRM_PLANE_CAP_DOUBLE |
++				EXYNOS_DRM_PLANE_CAP_ZPOS |
++				EXYNOS_DRM_PLANE_CAP_PIX_BLEND |
++				EXYNOS_DRM_PLANE_CAP_WIN_BLEND,
++	}, {
++		.zpos = 1,
++		.type = DRM_PLANE_TYPE_CURSOR,
++		.pixel_formats = mixer_formats,
++		.num_pixel_formats = ARRAY_SIZE(mixer_formats),
++		.capabilities = EXYNOS_DRM_PLANE_CAP_DOUBLE |
++				EXYNOS_DRM_PLANE_CAP_ZPOS |
++				EXYNOS_DRM_PLANE_CAP_PIX_BLEND |
++				EXYNOS_DRM_PLANE_CAP_WIN_BLEND,
++	}, {
++		.zpos = 2,
++		.type = DRM_PLANE_TYPE_OVERLAY,
++		.pixel_formats = vp_formats,
++		.num_pixel_formats = ARRAY_SIZE(vp_formats),
++		.capabilities = EXYNOS_DRM_PLANE_CAP_SCALE |
++				EXYNOS_DRM_PLANE_CAP_ZPOS |
++				EXYNOS_DRM_PLANE_CAP_TILE |
++				EXYNOS_DRM_PLANE_CAP_WIN_BLEND,
++	},
++};
++
++static void s5pv210_tv_power_on(struct regmap *pmu)
++{
++	unsigned int stat = 0;
++	int timeout = 100;
++
++	if (!pmu || IS_ERR(pmu))
++		return;
++	regmap_update_bits(pmu, 0x6804, BIT(0), BIT(0));
++	regmap_update_bits(pmu, 0x4010, BIT(4), BIT(4));
++	while (timeout--) {
++		regmap_read(pmu, 0x4204, &stat);
++		if (stat & BIT(4))
++			break;
++		usleep_range(1000, 1500);
++	}
++}
++
++static const u8 filter_y_horiz_tap8[] = {
++	0,	-1,	-1,	-1,	-1,	-1,	-1,	-1,
++	-1,	-1,	-1,	-1,	-1,	0,	0,	0,
++	0,	2,	4,	5,	6,	6,	6,	6,
++	6,	5,	5,	4,	3,	2,	1,	1,
++	0,	-6,	-12,	-16,	-18,	-20,	-21,	-20,
++	-20,	-18,	-16,	-13,	-10,	-8,	-5,	-2,
++	127,	126,	125,	121,	114,	107,	99,	89,
++	79,	68,	57,	46,	35,	25,	16,	8,
++};
++
++static const u8 filter_y_vert_tap4[] = {
++	0,	-3,	-6,	-8,	-8,	-8,	-8,	-7,
++	-6,	-5,	-4,	-3,	-2,	-1,	-1,	0,
++	127,	126,	124,	118,	111,	102,	92,	81,
++	70,	59,	48,	37,	27,	19,	11,	5,
++	0,	5,	11,	19,	27,	37,	48,	59,
++	70,	81,	92,	102,	111,	118,	124,	126,
++	0,	0,	-1,	-1,	-2,	-3,	-4,	-5,
++	-6,	-7,	-8,	-8,	-8,	-8,	-6,	-3,
++};
++
++static const u8 filter_cr_horiz_tap4[] = {
++	0,	-3,	-6,	-8,	-8,	-8,	-8,	-7,
++	-6,	-5,	-4,	-3,	-2,	-1,	-1,	0,
++	127,	126,	124,	118,	111,	102,	92,	81,
++	70,	59,	48,	37,	27,	19,	11,	5,
++};
++
++static inline u32 vp_reg_read(struct mixer_context *ctx, u32 reg_id)
++{
++	return readl(ctx->vp_regs + reg_id);
++}
++
++static inline void vp_reg_write(struct mixer_context *ctx, u32 reg_id,
++				 u32 val)
++{
++	writel(val, ctx->vp_regs + reg_id);
++}
++
++static inline void vp_reg_writemask(struct mixer_context *ctx, u32 reg_id,
++				 u32 val, u32 mask)
++{
++	u32 old = vp_reg_read(ctx, reg_id);
++
++	val = (val & mask) | (old & ~mask);
++	writel(val, ctx->vp_regs + reg_id);
++}
++
++static inline u32 mixer_reg_read(struct mixer_context *ctx, u32 reg_id)
++{
++	return readl(ctx->mixer_regs + reg_id);
++}
++
++static inline void mixer_reg_write(struct mixer_context *ctx, u32 reg_id,
++				 u32 val)
++{
++	writel(val, ctx->mixer_regs + reg_id);
++}
++
++static inline void mixer_reg_writemask(struct mixer_context *ctx,
++				 u32 reg_id, u32 val, u32 mask)
++{
++	u32 old = mixer_reg_read(ctx, reg_id);
++
++	val = (val & mask) | (old & ~mask);
++	writel(val, ctx->mixer_regs + reg_id);
++}
++
++static void mixer_regs_dump(struct mixer_context *ctx)
++{
++#define DUMPREG(reg_id) \
++do { \
++	DRM_DEV_DEBUG_KMS(ctx->dev, #reg_id " = %08x\n", \
++			 (u32)readl(ctx->mixer_regs + reg_id)); \
++} while (0)
++
++	DUMPREG(MXR_STATUS);
++	DUMPREG(MXR_CFG);
++	DUMPREG(MXR_INT_EN);
++	DUMPREG(MXR_INT_STATUS);
++
++	DUMPREG(MXR_LAYER_CFG);
++	DUMPREG(MXR_VIDEO_CFG);
++
++	DUMPREG(MXR_GRAPHIC0_CFG);
++	DUMPREG(MXR_GRAPHIC0_BASE);
++	DUMPREG(MXR_GRAPHIC0_SPAN);
++	DUMPREG(MXR_GRAPHIC0_WH);
++	DUMPREG(MXR_GRAPHIC0_SXY);
++	DUMPREG(MXR_GRAPHIC0_DXY);
++
++	DUMPREG(MXR_GRAPHIC1_CFG);
++	DUMPREG(MXR_GRAPHIC1_BASE);
++	DUMPREG(MXR_GRAPHIC1_SPAN);
++	DUMPREG(MXR_GRAPHIC1_WH);
++	DUMPREG(MXR_GRAPHIC1_SXY);
++	DUMPREG(MXR_GRAPHIC1_DXY);
++#undef DUMPREG
++}
++
++static void vp_regs_dump(struct mixer_context *ctx)
++{
++#define DUMPREG(reg_id) \
++do { \
++	DRM_DEV_DEBUG_KMS(ctx->dev, #reg_id " = %08x\n", \
++			 (u32) readl(ctx->vp_regs + reg_id)); \
++} while (0)
++
++	DUMPREG(VP_ENABLE);
++	DUMPREG(VP_SRESET);
++	DUMPREG(VP_SHADOW_UPDATE);
++	DUMPREG(VP_FIELD_ID);
++	DUMPREG(VP_MODE);
++	DUMPREG(VP_IMG_SIZE_Y);
++	DUMPREG(VP_IMG_SIZE_C);
++	DUMPREG(VP_PER_RATE_CTRL);
++	DUMPREG(VP_TOP_Y_PTR);
++	DUMPREG(VP_BOT_Y_PTR);
++	DUMPREG(VP_TOP_C_PTR);
++	DUMPREG(VP_BOT_C_PTR);
++	DUMPREG(VP_ENDIAN_MODE);
++	DUMPREG(VP_SRC_H_POSITION);
++	DUMPREG(VP_SRC_V_POSITION);
++	DUMPREG(VP_SRC_WIDTH);
++	DUMPREG(VP_SRC_HEIGHT);
++	DUMPREG(VP_DST_H_POSITION);
++	DUMPREG(VP_DST_V_POSITION);
++	DUMPREG(VP_DST_WIDTH);
++	DUMPREG(VP_DST_HEIGHT);
++	DUMPREG(VP_H_RATIO);
++	DUMPREG(VP_V_RATIO);
++
++#undef DUMPREG
++}
++
++static inline void vp_filter_set(struct mixer_context *ctx,
++		int reg_id, const u8 *data, unsigned int size)
++{
++	/* assure 4-byte align */
++	BUG_ON(size & 3);
++	for (; size; size -= 4, reg_id += 4, data += 4) {
++		u32 val = (data[0] << 24) |  (data[1] << 16) |
++			(data[2] << 8) | data[3];
++		vp_reg_write(ctx, reg_id, val);
++	}
++}
++
++static void vp_default_filter(struct mixer_context *ctx)
++{
++	vp_filter_set(ctx, VP_POLY8_Y0_LL,
++		filter_y_horiz_tap8, sizeof(filter_y_horiz_tap8));
++	vp_filter_set(ctx, VP_POLY4_Y0_LL,
++		filter_y_vert_tap4, sizeof(filter_y_vert_tap4));
++	vp_filter_set(ctx, VP_POLY4_C0_LL,
++		filter_cr_horiz_tap4, sizeof(filter_cr_horiz_tap4));
++}
++
++static void mixer_cfg_gfx_blend(struct mixer_context *ctx, unsigned int win,
++				unsigned int pixel_alpha, unsigned int alpha)
++{
++	u32 win_alpha = alpha >> 8;
++	u32 val;
++
++	val  = MXR_GRP_CFG_COLOR_KEY_DISABLE; /* no blank key */
++	switch (pixel_alpha) {
++	case DRM_MODE_BLEND_PIXEL_NONE:
++		break;
++	case DRM_MODE_BLEND_COVERAGE:
++		val |= MXR_GRP_CFG_PIXEL_BLEND_EN;
++		break;
++	case DRM_MODE_BLEND_PREMULTI:
++	default:
++		val |= MXR_GRP_CFG_BLEND_PRE_MUL;
++		val |= MXR_GRP_CFG_PIXEL_BLEND_EN;
++		break;
++	}
++
++	if (alpha != DRM_BLEND_ALPHA_OPAQUE) {
++		val |= MXR_GRP_CFG_WIN_BLEND_EN;
++		val |= win_alpha;
++	}
++	mixer_reg_writemask(ctx, MXR_GRAPHIC_CFG(win),
++			    val, MXR_GRP_CFG_MISC_MASK);
++}
++
++static void mixer_cfg_vp_blend(struct mixer_context *ctx, unsigned int alpha)
++{
++	u32 win_alpha = alpha >> 8;
++	u32 val = 0;
++
++	if (alpha != DRM_BLEND_ALPHA_OPAQUE) {
++		val |= MXR_VID_CFG_BLEND_EN;
++		val |= win_alpha;
++	}
++	mixer_reg_write(ctx, MXR_VIDEO_CFG, val);
++}
++
++static bool mixer_is_synced(struct mixer_context *ctx)
++{
++	u32 base, shadow;
++
++	if (ctx->mxr_ver == MXR_VER_16_0_33_0 ||
++	    ctx->mxr_ver == MXR_VER_128_0_0_184)
++		return !(mixer_reg_read(ctx, MXR_CFG) &
++			 MXR_CFG_LAYER_UPDATE_COUNT_MASK);
++
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags) &&
++	    vp_reg_read(ctx, VP_SHADOW_UPDATE))
++		return false;
++
++	base = mixer_reg_read(ctx, MXR_CFG);
++	shadow = mixer_reg_read(ctx, MXR_CFG_S);
++	if (base != shadow)
++		return false;
++
++	base = mixer_reg_read(ctx, MXR_GRAPHIC_BASE(0));
++	shadow = mixer_reg_read(ctx, MXR_GRAPHIC_BASE_S(0));
++	if (base != shadow)
++		return false;
++
++	base = mixer_reg_read(ctx, MXR_GRAPHIC_BASE(1));
++	shadow = mixer_reg_read(ctx, MXR_GRAPHIC_BASE_S(1));
++	if (base != shadow)
++		return false;
++
++	return true;
++}
++
++static int mixer_wait_for_sync(struct mixer_context *ctx)
++{
++	ktime_t timeout = ktime_add_us(ktime_get(), 100000);
++
++	while (!mixer_is_synced(ctx)) {
++		usleep_range(1000, 2000);
++		if (ktime_compare(ktime_get(), timeout) > 0)
++			return -ETIMEDOUT;
++	}
++	return 0;
++}
++
++static void mixer_disable_sync(struct mixer_context *ctx)
++{
++	mixer_reg_writemask(ctx, MXR_STATUS, 0, MXR_STATUS_SYNC_ENABLE);
++}
++
++static void mixer_enable_sync(struct mixer_context *ctx)
++{
++	if (ctx->mxr_ver == MXR_VER_16_0_33_0 ||
++	    ctx->mxr_ver == MXR_VER_128_0_0_184)
++		mixer_reg_writemask(ctx, MXR_CFG, ~0, MXR_CFG_LAYER_UPDATE);
++	mixer_reg_writemask(ctx, MXR_STATUS, ~0, MXR_STATUS_SYNC_ENABLE);
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags))
++		vp_reg_write(ctx, VP_SHADOW_UPDATE, VP_SHADOW_UPDATE_ENABLE);
++}
++
++static void mixer_cfg_scan(struct mixer_context *ctx, int width, int height)
++{
++	u32 val;
++
++	/* choosing between interlace and progressive mode */
++	val = test_bit(MXR_BIT_INTERLACE, &ctx->flags) ?
++		MXR_CFG_SCAN_INTERLACE : MXR_CFG_SCAN_PROGRESSIVE;
++
++	if (ctx->mxr_ver == MXR_VER_128_0_0_184)
++		mixer_reg_write(ctx, MXR_RESOLUTION,
++			MXR_MXR_RES_HEIGHT(height) | MXR_MXR_RES_WIDTH(width));
++	else
++		val |= ctx->scan_value;
++
++	mixer_reg_writemask(ctx, MXR_CFG, val, MXR_CFG_SCAN_MASK);
++}
++
++static void mixer_cfg_rgb_fmt(struct mixer_context *ctx, struct drm_display_mode *mode)
++{
++	enum hdmi_quantization_range range = drm_default_rgb_quant_range(mode);
++	u32 val;
++
++	if (mode->vdisplay < 720) {
++		val = MXR_CFG_RGB601;
++	} else {
++		val = MXR_CFG_RGB709;
++
++		/* Configure the BT.709 CSC matrix for full range RGB. */
++		mixer_reg_write(ctx, MXR_CM_COEFF_Y,
++			MXR_CSC_CT( 0.184,  0.614,  0.063) |
++			MXR_CM_COEFF_RGB_FULL);
++		mixer_reg_write(ctx, MXR_CM_COEFF_CB,
++			MXR_CSC_CT(-0.102, -0.338,  0.440));
++		mixer_reg_write(ctx, MXR_CM_COEFF_CR,
++			MXR_CSC_CT( 0.440, -0.399, -0.040));
++	}
++
++	if (range == HDMI_QUANTIZATION_RANGE_FULL)
++		val |= MXR_CFG_QUANT_RANGE_FULL;
++	else
++		val |= MXR_CFG_QUANT_RANGE_LIMITED;
++
++	mixer_reg_writemask(ctx, MXR_CFG, val, MXR_CFG_RGB_FMT_MASK);
++}
++
++static void mixer_cfg_layer(struct mixer_context *ctx, unsigned int win,
++			    unsigned int priority, bool enable)
++{
++	u32 val = enable ? ~0 : 0;
++
++	switch (win) {
++	case 0:
++		mixer_reg_writemask(ctx, MXR_CFG, val, MXR_CFG_GRP0_ENABLE);
++		mixer_reg_writemask(ctx, MXR_LAYER_CFG,
++				    MXR_LAYER_CFG_GRP0_VAL(priority),
++				    MXR_LAYER_CFG_GRP0_MASK);
++		break;
++	case 1:
++		mixer_reg_writemask(ctx, MXR_CFG, val, MXR_CFG_GRP1_ENABLE);
++		mixer_reg_writemask(ctx, MXR_LAYER_CFG,
++				    MXR_LAYER_CFG_GRP1_VAL(priority),
++				    MXR_LAYER_CFG_GRP1_MASK);
++
++		break;
++	case VP_DEFAULT_WIN:
++		if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags)) {
++			vp_reg_writemask(ctx, VP_ENABLE, val, VP_ENABLE_ON);
++			mixer_reg_writemask(ctx, MXR_CFG, val,
++				MXR_CFG_VP_ENABLE);
++			mixer_reg_writemask(ctx, MXR_LAYER_CFG,
++					    MXR_LAYER_CFG_VP_VAL(priority),
++					    MXR_LAYER_CFG_VP_MASK);
++		}
++		break;
++	}
++}
++
++static void mixer_run(struct mixer_context *ctx)
++{
++	mixer_reg_writemask(ctx, MXR_STATUS, ~0, MXR_STATUS_REG_RUN);
++}
++
++static void mixer_stop(struct mixer_context *ctx)
++{
++	int timeout = 20;
++
++	mixer_reg_writemask(ctx, MXR_STATUS, 0, MXR_STATUS_REG_RUN);
++
++	while (!(mixer_reg_read(ctx, MXR_STATUS) & MXR_STATUS_REG_IDLE) &&
++			--timeout)
++		usleep_range(10000, 12000);
++}
++
++static void mixer_commit(struct mixer_context *ctx)
++{
++	struct drm_display_mode *mode = &ctx->crtc->base.state->adjusted_mode;
++
++	mixer_cfg_scan(ctx, mode->hdisplay, mode->vdisplay);
++	mixer_cfg_rgb_fmt(ctx, mode);
++	mixer_run(ctx);
++}
++
++static void vp_video_buffer(struct mixer_context *ctx,
++			    struct exynos_drm_plane *plane)
++{
++	struct exynos_drm_plane_state *state =
++				to_exynos_plane_state(plane->base.state);
++	struct drm_framebuffer *fb = state->base.fb;
++	unsigned int priority = state->base.normalized_zpos + 1;
++	unsigned long flags;
++	dma_addr_t luma_addr[2], chroma_addr[2];
++	bool is_tiled, is_nv21;
++	u32 val;
++
++	is_nv21 = (fb->format->format == DRM_FORMAT_NV21);
++	is_tiled = (fb->modifier == DRM_FORMAT_MOD_SAMSUNG_64_32_TILE);
++
++	luma_addr[0] = exynos_drm_fb_dma_addr(fb, 0);
++	chroma_addr[0] = exynos_drm_fb_dma_addr(fb, 1);
++
++	if (test_bit(MXR_BIT_INTERLACE, &ctx->flags)) {
++		if (is_tiled) {
++			luma_addr[1] = luma_addr[0] + 0x40;
++			chroma_addr[1] = chroma_addr[0] + 0x40;
++		} else {
++			luma_addr[1] = luma_addr[0] + fb->pitches[0];
++			chroma_addr[1] = chroma_addr[0] + fb->pitches[1];
++		}
++	} else {
++		luma_addr[1] = 0;
++		chroma_addr[1] = 0;
++	}
++
++	spin_lock_irqsave(&ctx->reg_slock, flags);
++
++	/* interlace or progressive scan mode */
++	val = (test_bit(MXR_BIT_INTERLACE, &ctx->flags) ? ~0 : 0);
++	vp_reg_writemask(ctx, VP_MODE, val, VP_MODE_LINE_SKIP);
++
++	/* setup format */
++	val = (is_nv21 ? VP_MODE_NV21 : VP_MODE_NV12);
++	val |= (is_tiled ? VP_MODE_MEM_TILED : VP_MODE_MEM_LINEAR);
++	vp_reg_writemask(ctx, VP_MODE, val, VP_MODE_FMT_MASK);
++
++	/* setting size of input image */
++	vp_reg_write(ctx, VP_IMG_SIZE_Y, VP_IMG_HSIZE(fb->pitches[0]) |
++		VP_IMG_VSIZE(fb->height));
++	/* chroma plane for NV12/NV21 is half the height of the luma plane */
++	vp_reg_write(ctx, VP_IMG_SIZE_C, VP_IMG_HSIZE(fb->pitches[1]) |
++		VP_IMG_VSIZE(fb->height / 2));
++
++	vp_reg_write(ctx, VP_SRC_WIDTH, state->src.w);
++	vp_reg_write(ctx, VP_SRC_H_POSITION,
++			VP_SRC_H_POSITION_VAL(state->src.x));
++	vp_reg_write(ctx, VP_DST_WIDTH, state->crtc.w);
++	vp_reg_write(ctx, VP_DST_H_POSITION, state->crtc.x);
++
++	if (test_bit(MXR_BIT_INTERLACE, &ctx->flags)) {
++		vp_reg_write(ctx, VP_SRC_HEIGHT, state->src.h / 2);
++		vp_reg_write(ctx, VP_SRC_V_POSITION, state->src.y / 2);
++		vp_reg_write(ctx, VP_DST_HEIGHT, state->crtc.h / 2);
++		vp_reg_write(ctx, VP_DST_V_POSITION, state->crtc.y / 2);
++	} else {
++		vp_reg_write(ctx, VP_SRC_HEIGHT, state->src.h);
++		vp_reg_write(ctx, VP_SRC_V_POSITION, state->src.y);
++		vp_reg_write(ctx, VP_DST_HEIGHT, state->crtc.h);
++		vp_reg_write(ctx, VP_DST_V_POSITION, state->crtc.y);
++	}
++
++	vp_reg_write(ctx, VP_H_RATIO, state->h_ratio);
++	vp_reg_write(ctx, VP_V_RATIO, state->v_ratio);
++
++	vp_reg_write(ctx, VP_ENDIAN_MODE, VP_ENDIAN_MODE_LITTLE);
++
++	/* set buffer address to vp */
++	vp_reg_write(ctx, VP_TOP_Y_PTR, luma_addr[0]);
++	vp_reg_write(ctx, VP_BOT_Y_PTR, luma_addr[1]);
++	vp_reg_write(ctx, VP_TOP_C_PTR, chroma_addr[0]);
++	vp_reg_write(ctx, VP_BOT_C_PTR, chroma_addr[1]);
++
++	mixer_cfg_layer(ctx, plane->index, priority, true);
++	mixer_cfg_vp_blend(ctx, state->base.alpha);
++
++	spin_unlock_irqrestore(&ctx->reg_slock, flags);
++
++	mixer_regs_dump(ctx);
++	vp_regs_dump(ctx);
++}
++
++static void mixer_graph_buffer(struct mixer_context *ctx,
++			       struct exynos_drm_plane *plane)
++{
++	struct exynos_drm_plane_state *state =
++				to_exynos_plane_state(plane->base.state);
++	struct drm_framebuffer *fb = state->base.fb;
++	unsigned int priority = state->base.normalized_zpos + 1;
++	unsigned long flags;
++	unsigned int win = plane->index;
++	unsigned int x_ratio = 0, y_ratio = 0;
++	unsigned int dst_x_offset, dst_y_offset;
++	unsigned int pixel_alpha;
++	dma_addr_t dma_addr;
++	unsigned int fmt;
++	u32 val;
++
++	if (fb->format->has_alpha)
++		pixel_alpha = state->base.pixel_blend_mode;
++	else
++		pixel_alpha = DRM_MODE_BLEND_PIXEL_NONE;
++
++	switch (fb->format->format) {
++	case DRM_FORMAT_XRGB4444:
++	case DRM_FORMAT_ARGB4444:
++		fmt = MXR_FORMAT_ARGB4444;
++		break;
++
++	case DRM_FORMAT_XRGB1555:
++	case DRM_FORMAT_ARGB1555:
++		fmt = MXR_FORMAT_ARGB1555;
++		break;
++
++	case DRM_FORMAT_RGB565:
++		fmt = MXR_FORMAT_RGB565;
++		break;
++
++	case DRM_FORMAT_XRGB8888:
++	case DRM_FORMAT_ARGB8888:
++	default:
++		fmt = MXR_FORMAT_ARGB8888;
++		break;
++	}
++
++	/* ratio is already checked by common plane code */
++	x_ratio = state->h_ratio == (1 << 15);
++	y_ratio = state->v_ratio == (1 << 15);
++
++	dst_x_offset = state->crtc.x;
++	dst_y_offset = state->crtc.y;
++
++	/* translate dma address base s.t. the source image offset is zero */
++	dma_addr = exynos_drm_fb_dma_addr(fb, 0)
++		+ (state->src.x * fb->format->cpp[0])
++		+ (state->src.y * fb->pitches[0]);
++
++	spin_lock_irqsave(&ctx->reg_slock, flags);
++
++	/* setup format */
++	mixer_reg_writemask(ctx, MXR_GRAPHIC_CFG(win),
++		MXR_GRP_CFG_FORMAT_VAL(fmt), MXR_GRP_CFG_FORMAT_MASK);
++
++	/* setup geometry */
++	mixer_reg_write(ctx, MXR_GRAPHIC_SPAN(win),
++			fb->pitches[0] / fb->format->cpp[0]);
++
++	val  = MXR_GRP_WH_WIDTH(state->src.w);
++	val |= MXR_GRP_WH_HEIGHT(state->src.h);
++	val |= MXR_GRP_WH_H_SCALE(x_ratio);
++	val |= MXR_GRP_WH_V_SCALE(y_ratio);
++	mixer_reg_write(ctx, MXR_GRAPHIC_WH(win), val);
++
++	/* setup offsets in display image */
++	val  = MXR_GRP_DXY_DX(dst_x_offset);
++	val |= MXR_GRP_DXY_DY(dst_y_offset);
++	mixer_reg_write(ctx, MXR_GRAPHIC_DXY(win), val);
++
++	/* set buffer address to mixer */
++	mixer_reg_write(ctx, MXR_GRAPHIC_BASE(win), dma_addr);
++
++	mixer_cfg_layer(ctx, win, priority, true);
++	mixer_cfg_gfx_blend(ctx, win, pixel_alpha, state->base.alpha);
++
++	spin_unlock_irqrestore(&ctx->reg_slock, flags);
++
++	mixer_regs_dump(ctx);
++}
++
++static void vp_win_reset(struct mixer_context *ctx)
++{
++	unsigned int tries = 100;
++
++	vp_reg_write(ctx, VP_SRESET, VP_SRESET_PROCESSING);
++	while (--tries) {
++		/* waiting until VP_SRESET_PROCESSING is 0 */
++		if (~vp_reg_read(ctx, VP_SRESET) & VP_SRESET_PROCESSING)
++			break;
++		mdelay(10);
++	}
++	WARN(tries == 0, "failed to reset Video Processor\n");
++}
++
++static void mixer_win_reset(struct mixer_context *ctx)
++{
++	unsigned long flags;
++
++	spin_lock_irqsave(&ctx->reg_slock, flags);
++
++	mixer_reg_writemask(ctx, MXR_CFG, MXR_CFG_DST_HDMI, MXR_CFG_DST_MASK);
++
++	/* set output in RGB888 mode */
++	mixer_reg_writemask(ctx, MXR_CFG, MXR_CFG_OUT_RGB888, MXR_CFG_OUT_MASK);
++
++	/* 16 beat burst in DMA */
++	mixer_reg_writemask(ctx, MXR_STATUS, MXR_STATUS_16_BURST,
++		MXR_STATUS_BURST_MASK);
++
++	/* reset default layer priority */
++	mixer_reg_write(ctx, MXR_LAYER_CFG, 0);
++
++	/* set all background colors to RGB (0,0,0) */
++	mixer_reg_write(ctx, MXR_BG_COLOR0, MXR_YCBCR_VAL(0, 128, 128));
++	mixer_reg_write(ctx, MXR_BG_COLOR1, MXR_YCBCR_VAL(0, 128, 128));
++	mixer_reg_write(ctx, MXR_BG_COLOR2, MXR_YCBCR_VAL(0, 128, 128));
++
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags)) {
++		/* configuration of Video Processor Registers */
++		vp_win_reset(ctx);
++		vp_default_filter(ctx);
++	}
++
++	/* disable all layers */
++	mixer_reg_writemask(ctx, MXR_CFG, 0, MXR_CFG_GRP0_ENABLE);
++	mixer_reg_writemask(ctx, MXR_CFG, 0, MXR_CFG_GRP1_ENABLE);
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags))
++		mixer_reg_writemask(ctx, MXR_CFG, 0, MXR_CFG_VP_ENABLE);
++
++	/* set all source image offsets to zero */
++	mixer_reg_write(ctx, MXR_GRAPHIC_SXY(0), 0);
++	mixer_reg_write(ctx, MXR_GRAPHIC_SXY(1), 0);
++
++	spin_unlock_irqrestore(&ctx->reg_slock, flags);
++}
++
++static irqreturn_t mixer_irq_handler(int irq, void *arg)
++{
++	struct mixer_context *ctx = arg;
++	u32 val;
++
++	spin_lock(&ctx->reg_slock);
++
++	/* read interrupt status for handling and clearing flags for VSYNC */
++	val = mixer_reg_read(ctx, MXR_INT_STATUS);
++
++	/* handling VSYNC */
++	if (val & MXR_INT_STATUS_VSYNC) {
++		/* vsync interrupt use different bit for read and clear */
++		val |= MXR_INT_CLEAR_VSYNC;
++		val &= ~MXR_INT_STATUS_VSYNC;
++
++		/* interlace scan need to check shadow register */
++		if (test_bit(MXR_BIT_INTERLACE, &ctx->flags)
++		    && !mixer_is_synced(ctx))
++			goto out;
++
++		drm_crtc_handle_vblank(&ctx->crtc->base);
++	}
++
++out:
++	/* clear interrupts */
++	mixer_reg_write(ctx, MXR_INT_STATUS, val);
++
++	spin_unlock(&ctx->reg_slock);
++
++	return IRQ_HANDLED;
++}
++
++static int mixer_resources_init(struct mixer_context *mixer_ctx)
++{
++	struct device *dev = &mixer_ctx->pdev->dev;
++	struct resource *res;
++	int ret;
++
++	spin_lock_init(&mixer_ctx->reg_slock);
++
++	mixer_ctx->mixer = devm_clk_get(dev, "mixer");
++	if (IS_ERR(mixer_ctx->mixer)) {
++		dev_err(dev, "failed to get clock 'mixer'\n");
++		return -ENODEV;
++	}
++
++	mixer_ctx->hdmi = devm_clk_get(dev, "hdmi");
++	if (IS_ERR(mixer_ctx->hdmi)) {
++		dev_err(dev, "failed to get clock 'hdmi'\n");
++		return PTR_ERR(mixer_ctx->hdmi);
++	}
++
++	mixer_ctx->sclk_hdmi = devm_clk_get(dev, "sclk_hdmi");
++	if (IS_ERR(mixer_ctx->sclk_hdmi)) {
++		dev_err(dev, "failed to get clock 'sclk_hdmi'\n");
++		return -ENODEV;
++	}
++	res = platform_get_resource(mixer_ctx->pdev, IORESOURCE_MEM, 0);
++	if (res == NULL) {
++		dev_err(dev, "get memory resource failed.\n");
++		return -ENXIO;
++	}
++
++	mixer_ctx->mixer_regs = devm_ioremap(dev, res->start,
++							resource_size(res));
++	if (mixer_ctx->mixer_regs == NULL) {
++		dev_err(dev, "register mapping failed.\n");
++		return -ENXIO;
++	}
++
++	ret = platform_get_irq(mixer_ctx->pdev, 0);
++	if (ret < 0)
++		return ret;
++	mixer_ctx->irq = ret;
++
++	ret = devm_request_irq(dev, mixer_ctx->irq, mixer_irq_handler,
++			       0, "drm_mixer", mixer_ctx);
++	if (ret) {
++		dev_err(dev, "request interrupt failed.\n");
++		return ret;
++	}
++
++	return 0;
++}
++
++static int vp_resources_init(struct mixer_context *mixer_ctx)
++{
++	struct device *dev = &mixer_ctx->pdev->dev;
++	struct resource *res;
++
++	mixer_ctx->vp = devm_clk_get(dev, "vp");
++	if (IS_ERR(mixer_ctx->vp)) {
++		dev_err(dev, "failed to get clock 'vp'\n");
++		return -ENODEV;
++	}
++
++	if (test_bit(MXR_BIT_HAS_SCLK, &mixer_ctx->flags)) {
++		mixer_ctx->sclk_mixer = devm_clk_get(dev, "sclk_mixer");
++		if (IS_ERR(mixer_ctx->sclk_mixer)) {
++			dev_err(dev, "failed to get clock 'sclk_mixer'\n");
++			return -ENODEV;
++		}
++		mixer_ctx->mout_mixer = devm_clk_get(dev, "mout_mixer");
++		if (IS_ERR(mixer_ctx->mout_mixer)) {
++			dev_err(dev, "failed to get clock 'mout_mixer'\n");
++			return -ENODEV;
++		}
++
++		if (mixer_ctx->sclk_hdmi && mixer_ctx->mout_mixer)
++			clk_set_parent(mixer_ctx->mout_mixer,
++				       mixer_ctx->sclk_hdmi);
++	}
++
++	res = platform_get_resource(mixer_ctx->pdev, IORESOURCE_MEM, 1);
++	if (res == NULL) {
++		dev_err(dev, "get memory resource failed.\n");
++		return -ENXIO;
++	}
++
++	mixer_ctx->vp_regs = devm_ioremap(dev, res->start,
++							resource_size(res));
++	if (mixer_ctx->vp_regs == NULL) {
++		dev_err(dev, "register mapping failed.\n");
++		return -ENXIO;
++	}
++
++	return 0;
++}
++
++static int mixer_initialize(struct mixer_context *mixer_ctx,
++			struct drm_device *drm_dev)
++{
++	int ret;
++
++	mixer_ctx->drm_dev = drm_dev;
++
++	/* acquire resources: regs, irqs, clocks */
++	ret = mixer_resources_init(mixer_ctx);
++	if (ret) {
++		DRM_DEV_ERROR(mixer_ctx->dev,
++			      "mixer_resources_init failed ret=%d\n", ret);
++		return ret;
++	}
++
++	if (test_bit(MXR_BIT_VP_ENABLED, &mixer_ctx->flags)) {
++		/* acquire vp resources: regs, irqs, clocks */
++		ret = vp_resources_init(mixer_ctx);
++		if (ret) {
++			DRM_DEV_ERROR(mixer_ctx->dev,
++				      "vp_resources_init failed ret=%d\n", ret);
++			return ret;
++		}
++	}
++
++	return exynos_drm_register_dma(drm_dev, mixer_ctx->dev,
++				       &mixer_ctx->dma_priv);
++}
++
++static void mixer_ctx_remove(struct mixer_context *mixer_ctx)
++{
++	exynos_drm_unregister_dma(mixer_ctx->drm_dev, mixer_ctx->dev,
++				  &mixer_ctx->dma_priv);
++}
++
++static int mixer_enable_vblank(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *mixer_ctx = crtc->ctx;
++
++	__set_bit(MXR_BIT_VSYNC, &mixer_ctx->flags);
++	if (!test_bit(MXR_BIT_POWERED, &mixer_ctx->flags))
++		return 0;
++
++	/* enable vsync interrupt */
++	mixer_reg_writemask(mixer_ctx, MXR_INT_STATUS, ~0, MXR_INT_CLEAR_VSYNC);
++	mixer_reg_writemask(mixer_ctx, MXR_INT_EN, ~0, MXR_INT_EN_VSYNC);
++
++	return 0;
++}
++
++static void mixer_disable_vblank(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *mixer_ctx = crtc->ctx;
++
++	__clear_bit(MXR_BIT_VSYNC, &mixer_ctx->flags);
++
++	if (!test_bit(MXR_BIT_POWERED, &mixer_ctx->flags))
++		return;
++
++	/* disable vsync interrupt */
++	mixer_reg_writemask(mixer_ctx, MXR_INT_STATUS, ~0, MXR_INT_CLEAR_VSYNC);
++	mixer_reg_writemask(mixer_ctx, MXR_INT_EN, 0, MXR_INT_EN_VSYNC);
++}
++
++static void mixer_atomic_begin(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *ctx = crtc->ctx;
++
++	if (!test_bit(MXR_BIT_POWERED, &ctx->flags))
++		return;
++
++	if (mixer_wait_for_sync(ctx))
++		dev_err(ctx->dev, "timeout waiting for VSYNC\n");
++	mixer_disable_sync(ctx);
++}
++
++static void mixer_update_plane(struct exynos_drm_crtc *crtc,
++			       struct exynos_drm_plane *plane)
++{
++	struct mixer_context *mixer_ctx = crtc->ctx;
++
++	DRM_DEV_DEBUG_KMS(mixer_ctx->dev, "win: %d\n", plane->index);
++
++	if (!test_bit(MXR_BIT_POWERED, &mixer_ctx->flags))
++		return;
++
++	if (plane->index == VP_DEFAULT_WIN)
++		vp_video_buffer(mixer_ctx, plane);
++	else
++		mixer_graph_buffer(mixer_ctx, plane);
++}
++
++static void mixer_disable_plane(struct exynos_drm_crtc *crtc,
++				struct exynos_drm_plane *plane)
++{
++	struct mixer_context *mixer_ctx = crtc->ctx;
++	unsigned long flags;
++
++	DRM_DEV_DEBUG_KMS(mixer_ctx->dev, "win: %d\n", plane->index);
++
++	if (!test_bit(MXR_BIT_POWERED, &mixer_ctx->flags))
++		return;
++
++	spin_lock_irqsave(&mixer_ctx->reg_slock, flags);
++	mixer_cfg_layer(mixer_ctx, plane->index, 0, false);
++	spin_unlock_irqrestore(&mixer_ctx->reg_slock, flags);
++}
++
++static void mixer_atomic_flush(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *mixer_ctx = crtc->ctx;
++
++	if (!test_bit(MXR_BIT_POWERED, &mixer_ctx->flags))
++		return;
++
++	mixer_enable_sync(mixer_ctx);
++	exynos_crtc_handle_event(crtc);
++}
++
++static void mixer_atomic_enable(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *ctx = crtc->ctx;
++	int ret;
++
++	if (test_bit(MXR_BIT_POWERED, &ctx->flags))
++		return;
++
++	ret = pm_runtime_resume_and_get(ctx->dev);
++	if (ret < 0) {
++		dev_err(ctx->dev, "failed to enable MIXER device.\n");
++		return;
++	}
++
++	exynos_drm_pipe_clk_enable(crtc, true);
++
++	mixer_disable_sync(ctx);
++
++	mixer_reg_writemask(ctx, MXR_STATUS, ~0, MXR_STATUS_SOFT_RESET);
++
++	if (test_bit(MXR_BIT_VSYNC, &ctx->flags)) {
++		mixer_reg_writemask(ctx, MXR_INT_STATUS, ~0,
++					MXR_INT_CLEAR_VSYNC);
++		mixer_reg_writemask(ctx, MXR_INT_EN, ~0, MXR_INT_EN_VSYNC);
++	}
++	mixer_win_reset(ctx);
++
++	mixer_commit(ctx);
++
++	mixer_enable_sync(ctx);
++
++	set_bit(MXR_BIT_POWERED, &ctx->flags);
++}
++
++static void mixer_atomic_disable(struct exynos_drm_crtc *crtc)
++{
++	struct mixer_context *ctx = crtc->ctx;
++	int i;
++
++	if (!test_bit(MXR_BIT_POWERED, &ctx->flags))
++		return;
++
++	mixer_stop(ctx);
++	mixer_regs_dump(ctx);
++
++	for (i = 0; i < MIXER_WIN_NR; i++)
++		mixer_disable_plane(crtc, &ctx->planes[i]);
++
++	exynos_drm_pipe_clk_enable(crtc, false);
++
++	pm_runtime_put(ctx->dev);
++
++	clear_bit(MXR_BIT_POWERED, &ctx->flags);
++}
++
++static enum drm_mode_status mixer_mode_valid(struct exynos_drm_crtc *crtc,
++		const struct drm_display_mode *mode)
++{
++	struct mixer_context *ctx = crtc->ctx;
++	u32 w = mode->hdisplay, h = mode->vdisplay;
++
++	DRM_DEV_DEBUG_KMS(ctx->dev, "xres=%d, yres=%d, refresh=%d, intl=%d\n",
++			  w, h, drm_mode_vrefresh(mode),
++			  !!(mode->flags & DRM_MODE_FLAG_INTERLACE));
++
++	if (ctx->mxr_ver == MXR_VER_128_0_0_184)
++		return MODE_OK;
++
++	if ((w >= 464 && w <= 720 && h >= 261 && h <= 576) ||
++	    (w >= 1024 && w <= 1280 && h >= 576 && h <= 720) ||
++	    (w >= 1664 && w <= 1920 && h >= 936 && h <= 1080))
++		return MODE_OK;
++
++	if ((w == 1024 && h == 768) ||
++	    (w == 1366 && h == 768) ||
++	    (w == 1280 && h == 1024))
++		return MODE_OK;
++
++	return MODE_BAD;
++}
++
++static bool mixer_mode_fixup(struct exynos_drm_crtc *crtc,
++		   const struct drm_display_mode *mode,
++		   struct drm_display_mode *adjusted_mode)
++{
++	struct mixer_context *ctx = crtc->ctx;
++	int width = mode->hdisplay, height = mode->vdisplay, i;
++
++	static const struct {
++		int hdisplay, vdisplay, htotal, vtotal, scan_val;
++	} modes[] = {
++		{ 720, 480, 858, 525, MXR_CFG_SCAN_NTSC | MXR_CFG_SCAN_SD },
++		{ 720, 576, 864, 625, MXR_CFG_SCAN_PAL | MXR_CFG_SCAN_SD },
++		{ 1280, 720, 1650, 750, MXR_CFG_SCAN_HD_720 | MXR_CFG_SCAN_HD },
++		{ 1920, 1080, 2200, 1125, MXR_CFG_SCAN_HD_1080 |
++						MXR_CFG_SCAN_HD }
++	};
++
++	if (mode->flags & DRM_MODE_FLAG_INTERLACE)
++		__set_bit(MXR_BIT_INTERLACE, &ctx->flags);
++	else
++		__clear_bit(MXR_BIT_INTERLACE, &ctx->flags);
++
++	if (ctx->mxr_ver == MXR_VER_128_0_0_184)
++		return true;
++
++	for (i = 0; i < ARRAY_SIZE(modes); ++i)
++		if (width <= modes[i].hdisplay && height <= modes[i].vdisplay) {
++			ctx->scan_value = modes[i].scan_val;
++			if (width < modes[i].hdisplay ||
++			    height < modes[i].vdisplay) {
++				adjusted_mode->hdisplay = modes[i].hdisplay;
++				adjusted_mode->hsync_start = modes[i].hdisplay;
++				adjusted_mode->hsync_end = modes[i].htotal;
++				adjusted_mode->htotal = modes[i].htotal;
++				adjusted_mode->vdisplay = modes[i].vdisplay;
++				adjusted_mode->vsync_start = modes[i].vdisplay;
++				adjusted_mode->vsync_end = modes[i].vtotal;
++				adjusted_mode->vtotal = modes[i].vtotal;
++			}
++
++			return true;
++		}
++
++	return false;
++}
++
++static const struct exynos_drm_crtc_ops mixer_crtc_ops = {
++	.atomic_enable		= mixer_atomic_enable,
++	.atomic_disable		= mixer_atomic_disable,
++	.enable_vblank		= mixer_enable_vblank,
++	.disable_vblank		= mixer_disable_vblank,
++	.atomic_begin		= mixer_atomic_begin,
++	.update_plane		= mixer_update_plane,
++	.disable_plane		= mixer_disable_plane,
++	.atomic_flush		= mixer_atomic_flush,
++	.mode_valid		= mixer_mode_valid,
++	.mode_fixup		= mixer_mode_fixup,
++};
++
++static const struct mixer_drv_data exynos5420_mxr_drv_data = {
++	.version = MXR_VER_128_0_0_184,
++	.is_vp_enabled = 0,
++};
++
++static const struct mixer_drv_data exynos5250_mxr_drv_data = {
++	.version = MXR_VER_16_0_33_0,
++	.is_vp_enabled = 0,
++};
++
++static const struct mixer_drv_data exynos4212_mxr_drv_data = {
++	.version = MXR_VER_0_0_0_16,
++	.is_vp_enabled = 1,
++};
++
++static const struct mixer_drv_data exynos4210_mxr_drv_data = {
++	.version = MXR_VER_0_0_0_16,
++	.is_vp_enabled = 1,
++	.has_sclk = 1,
++};
++
++static const struct of_device_id mixer_match_types[] = {
++	{
++		.compatible = "samsung,s5pv210-mixer",
++		.data	= &exynos4210_mxr_drv_data,
++	}, {
++		.compatible = "samsung,exynos4212-mixer",
++		.data	= &exynos4212_mxr_drv_data,
++	}, {
++		.compatible = "samsung,exynos5-mixer",
++		.data	= &exynos5250_mxr_drv_data,
++	}, {
++		.compatible = "samsung,exynos5250-mixer",
++		.data	= &exynos5250_mxr_drv_data,
++	}, {
++		.compatible = "samsung,exynos5420-mixer",
++		.data	= &exynos5420_mxr_drv_data,
++	}, {
++		/* end node */
++	}
++};
++MODULE_DEVICE_TABLE(of, mixer_match_types);
++
++static int mixer_bind(struct device *dev, struct device *manager, void *data)
++{
++	struct mixer_context *ctx = dev_get_drvdata(dev);
++	struct drm_device *drm_dev = data;
++	struct exynos_drm_plane *exynos_plane;
++	unsigned int i;
++	int ret;
++
++	ret = mixer_initialize(ctx, drm_dev);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < MIXER_WIN_NR; i++) {
++		if (i == VP_DEFAULT_WIN && !test_bit(MXR_BIT_VP_ENABLED,
++						     &ctx->flags))
++			continue;
++
++		ret = exynos_plane_init(drm_dev, &ctx->planes[i], i,
++					&plane_configs[i]);
++		if (ret)
++			return ret;
++	}
++
++	exynos_plane = &ctx->planes[DEFAULT_WIN];
++	ctx->crtc = exynos_drm_crtc_create(drm_dev, &exynos_plane->base,
++			EXYNOS_DISPLAY_TYPE_HDMI, &mixer_crtc_ops, ctx);
++	if (IS_ERR(ctx->crtc)) {
++		mixer_ctx_remove(ctx);
++		ret = PTR_ERR(ctx->crtc);
++		goto free_ctx;
++	}
++
++	return 0;
++
++free_ctx:
++	devm_kfree(dev, ctx);
++	return ret;
++}
++
++static void mixer_unbind(struct device *dev, struct device *master, void *data)
++{
++	struct mixer_context *ctx = dev_get_drvdata(dev);
++
++	mixer_ctx_remove(ctx);
++}
++
++static const struct component_ops mixer_component_ops = {
++	.bind	= mixer_bind,
++	.unbind	= mixer_unbind,
++};
++
++static int mixer_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	const struct mixer_drv_data *drv;
++	struct mixer_context *ctx;
++	int ret;
++
++	ctx = devm_kzalloc(&pdev->dev, sizeof(*ctx), GFP_KERNEL);
++	if (!ctx) {
++		DRM_DEV_ERROR(dev, "failed to alloc mixer context.\n");
++		return -ENOMEM;
++	}
++
++	drv = of_device_get_match_data(dev);
++
++	ctx->pdev = pdev;
++	ctx->dev = dev;
++	{
++		struct regmap *pmu = syscon_regmap_lookup_by_phandle(dev->of_node, "samsung,pmu-syscon");
++		s5pv210_tv_power_on(pmu);
++	}
++	ctx->mxr_ver = drv->version;
++
++	if (drv->is_vp_enabled)
++		__set_bit(MXR_BIT_VP_ENABLED, &ctx->flags);
++	if (drv->has_sclk)
++		__set_bit(MXR_BIT_HAS_SCLK, &ctx->flags);
++
++	platform_set_drvdata(pdev, ctx);
++
++	pm_runtime_enable(dev);
++
++	ret = component_add(&pdev->dev, &mixer_component_ops);
++	if (ret)
++		pm_runtime_disable(dev);
++
++	return ret;
++}
++
++static void mixer_remove(struct platform_device *pdev)
++{
++	pm_runtime_disable(&pdev->dev);
++
++	component_del(&pdev->dev, &mixer_component_ops);
++}
++
++static int __maybe_unused exynos_mixer_suspend(struct device *dev)
++{
++	struct mixer_context *ctx = dev_get_drvdata(dev);
++
++	clk_disable_unprepare(ctx->hdmi);
++	clk_disable_unprepare(ctx->mixer);
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags)) {
++		clk_disable_unprepare(ctx->vp);
++		if (test_bit(MXR_BIT_HAS_SCLK, &ctx->flags))
++			clk_disable_unprepare(ctx->sclk_mixer);
++	}
++
++	return 0;
++}
++
++static int __maybe_unused exynos_mixer_resume(struct device *dev)
++{
++	struct mixer_context *ctx = dev_get_drvdata(dev);
++	int ret;
++
++	ret = clk_prepare_enable(ctx->mixer);
++	if (ret < 0) {
++		DRM_DEV_ERROR(ctx->dev,
++			      "Failed to prepare_enable the mixer clk [%d]\n",
++			      ret);
++		return ret;
++	}
++	ret = clk_prepare_enable(ctx->hdmi);
++	if (ret < 0) {
++		DRM_DEV_ERROR(dev,
++			      "Failed to prepare_enable the hdmi clk [%d]\n",
++			      ret);
++		return ret;
++	}
++	if (test_bit(MXR_BIT_VP_ENABLED, &ctx->flags)) {
++		ret = clk_prepare_enable(ctx->vp);
++		if (ret < 0) {
++			DRM_DEV_ERROR(dev,
++				      "Failed to prepare_enable the vp clk [%d]\n",
++				      ret);
++			return ret;
++		}
++		if (test_bit(MXR_BIT_HAS_SCLK, &ctx->flags)) {
++			ret = clk_prepare_enable(ctx->sclk_mixer);
++			if (ret < 0) {
++				DRM_DEV_ERROR(dev,
++					   "Failed to prepare_enable the " \
++					   "sclk_mixer clk [%d]\n",
++					   ret);
++				return ret;
++			}
++		}
++	}
++
++	return 0;
++}
++
++static const struct dev_pm_ops exynos_mixer_pm_ops = {
++	SET_RUNTIME_PM_OPS(exynos_mixer_suspend, exynos_mixer_resume, NULL)
++	SET_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++				pm_runtime_force_resume)
++};
++
++struct platform_driver s5pv210_mixer_driver = {
++	.driver = {
++		.name = "s5pv210-mixer",
++		.pm = &exynos_mixer_pm_ops,
++		.of_match_table = mixer_match_types,
++	},
++	.probe = mixer_probe,
++	.remove = mixer_remove,
++};
+diff --git a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
 --- a/drivers/mtd/nand/raw/Kconfig
 +++ b/drivers/mtd/nand/raw/Kconfig
 @@ -538,4 +538,14 @@
@@ -833,479 +4399,7 @@
 +	  ECC and BCH16 OOB tag ECC.
 +
  endif # MTD_RAW_NAND
---- a/drivers/mtd/nand/raw/Makefile
-+++ b/drivers/mtd/nand/raw/Makefile
-@@ -71,3 +71,4 @@
- nand-objs += nand_sandisk.o
- nand-objs += nand_samsung.o
- nand-objs += nand_toshiba.o
-+obj-$(CONFIG_MTD_NAND_S5PV210)		+= s5pv210_nand.o
---- /dev/null
-+++ b/drivers/mtd/nand/raw/s5pv210_nand.c
-@@ -0,0 +1,463 @@
-+// SPDX-License-Identifier: GPL-2.0-only
-+/*
-+ * Samsung S5PV210 MLC NAND controller driver with software BCH40/1KiB +
-+ * BCH16-tags ECC (byte-for-byte compatible with Barebox Mini210s beta).
-+ */
-+
-+#include <linux/bch.h>
-+#include <linux/clk.h>
-+#include <linux/delay.h>
-+#include <linux/io.h>
-+#include <linux/iopoll.h>
-+#include <linux/module.h>
-+#include <linux/mtd/mtd.h>
-+#include <linux/mtd/rawnand.h>
-+#include <linux/of.h>
-+#include <linux/platform_device.h>
-+#include <linux/slab.h>
-+
-+#define S5PV210_NFCONF			0x00
-+#define S5PV210_NFCONT			0x04
-+#define S5PV210_NFCMMD			0x08
-+#define S5PV210_NFADDR			0x0c
-+#define S5PV210_NFDATA			0x10
-+#define S5PV210_NFSTAT			0x28
-+
-+#define S5PV210_NFCONF_ADDR_CYCLE	BIT(1)
-+#define S5PV210_NFCONF_MLC		BIT(3)
-+#define S5PV210_NFCONT_ENABLE		BIT(0)
-+#define S5PV210_NFCONT_nFCE0		BIT(1)
-+#define S5PV210_NFCONT_LOCK		BIT(16)
-+#define S5PV210_NFSTAT_READY		BIT(0)
-+
-+#define S5PV210_PAGE_SIZE		8192U
-+#define S5PV210_OOB_SIZE		640U
-+#define S5PV210_TAG_OFFSET		4U
-+#define S5PV210_TAG_SIZE		32U
-+#define S5PV210_DATA_STEP		1024U
-+#define S5PV210_DATA_STRENGTH		40U
-+#define S5PV210_DATA_ECC_OFFSET		36U
-+#define S5PV210_DATA_ECC_BYTES		70U
-+#define S5PV210_TAG_STRENGTH		16U
-+#define S5PV210_TAG_ECC_OFFSET		596U
-+#define S5PV210_TAG_ECC_BYTES		26U
-+
-+struct s5pv210_nand_host {
-+	struct nand_controller controller;
-+	struct nand_chip chip;
-+	struct device *dev;
-+	void __iomem *regs;
-+	struct clk *clk;
-+	struct bch_control *bch_data;
-+	struct bch_control *bch_tags;
-+	u8 data_mask[S5PV210_DATA_ECC_BYTES];
-+	u8 tag_mask[S5PV210_TAG_ECC_BYTES];
-+};
-+
-+static int s5pv210_ooblayout_ecc(struct mtd_info *mtd, int section,
-+				 struct mtd_oob_region *oobregion)
-+{
-+	if (section == 0) {
-+		oobregion->offset = S5PV210_DATA_ECC_OFFSET;
-+		oobregion->length = (S5PV210_PAGE_SIZE / S5PV210_DATA_STEP) *
-+				    S5PV210_DATA_ECC_BYTES;
-+		return 0;
-+	}
-+	if (section == 1) {
-+		oobregion->offset = S5PV210_TAG_ECC_OFFSET;
-+		oobregion->length = S5PV210_TAG_ECC_BYTES;
-+		return 0;
-+	}
-+	return -ERANGE;
-+}
-+
-+static int s5pv210_ooblayout_free(struct mtd_info *mtd, int section,
-+				  struct mtd_oob_region *oobregion)
-+{
-+	if (section)
-+		return -ERANGE;
-+	oobregion->offset = S5PV210_TAG_OFFSET;
-+	oobregion->length = S5PV210_TAG_SIZE;
-+	return 0;
-+}
-+
-+static const struct mtd_ooblayout_ops s5pv210_ooblayout_ops = {
-+	.ecc = s5pv210_ooblayout_ecc,
-+	.free = s5pv210_ooblayout_free,
-+};
-+
-+static void s5pv210_bch_make_mask(struct bch_control *bch, unsigned int len,
-+				  u8 *scratch, u8 *mask)
-+{
-+	unsigned int i;
-+
-+	memset(scratch, 0xff, len);
-+	memset(mask, 0, bch->ecc_bytes);
-+	bch_encode(bch, scratch, len, mask);
-+	for (i = 0; i < bch->ecc_bytes; i++)
-+		mask[i] ^= 0xff;
-+}
-+
-+static void s5pv210_bch_encode_step(struct bch_control *bch, const u8 *data,
-+				    unsigned int len, const u8 *mask, u8 *ecc)
-+{
-+	unsigned int i;
-+
-+	memset(ecc, 0, bch->ecc_bytes);
-+	bch_encode(bch, data, len, ecc);
-+	for (i = 0; i < bch->ecc_bytes; i++)
-+		ecc[i] ^= mask[i];
-+}
-+
-+static int s5pv210_bch_decode_step(struct bch_control *bch, u8 *data,
-+				   unsigned int len, const u8 *mask, u8 *ecc)
-+{
-+	unsigned int locations[S5PV210_DATA_STRENGTH];
-+	u8 unmasked[S5PV210_DATA_ECC_BYTES];
-+	unsigned int i, pos, count;
-+	int ret;
-+
-+	for (i = 0; i < bch->ecc_bytes; i++)
-+		unmasked[i] = ecc[i] ^ mask[i];
-+	ret = bch_decode(bch, data, len, unmasked, NULL, NULL, locations);
-+	if (ret < 0)
-+		return ret;
-+	count = ret;
-+	if (count > bch->t)
-+		return -EBADMSG;
-+	for (i = 0; i < count; i++)
-+		if (locations[i] >= (len + bch->ecc_bytes) * 8)
-+			return -EBADMSG;
-+	for (i = 0; i < count; i++) {
-+		pos = locations[i];
-+		if (pos < len * 8) {
-+			data[pos / 8] ^= BIT(pos % 8);
-+		} else {
-+			pos -= len * 8;
-+			ecc[pos / 8] ^= BIT(pos % 8);
-+		}
-+	}
-+	return ret;
-+}
-+
-+static void s5pv210_read_buf(struct s5pv210_nand_host *host, u8 *buf,
-+			     unsigned int len)
-+{
-+	unsigned int words = len / 4;
-+
-+	if (words && IS_ALIGNED((uintptr_t)buf, 4)) {
-+		ioread32_rep(host->regs + S5PV210_NFDATA, buf, words);
-+		buf += words * 4;
-+		len -= words * 4;
-+	}
-+	if (len)
-+		ioread8_rep(host->regs + S5PV210_NFDATA, buf, len);
-+}
-+
-+static void s5pv210_write_buf(struct s5pv210_nand_host *host, const u8 *buf,
-+			      unsigned int len)
-+{
-+	unsigned int words = len / 4;
-+
-+	if (words && IS_ALIGNED((uintptr_t)buf, 4)) {
-+		iowrite32_rep(host->regs + S5PV210_NFDATA, buf, words);
-+		buf += words * 4;
-+		len -= words * 4;
-+	}
-+	if (len)
-+		iowrite8_rep(host->regs + S5PV210_NFDATA, buf, len);
-+}
-+
-+static int s5pv210_exec_op(struct nand_chip *chip,
-+			   const struct nand_operation *op, bool check_only)
-+{
-+	struct s5pv210_nand_host *host = nand_get_controller_data(chip);
-+	unsigned int i, j;
-+	u32 nfcont, nfstat;
-+	int ret = 0;
-+
-+	if (check_only)
-+		return 0;
-+
-+	nfcont = readl(host->regs + S5PV210_NFCONT);
-+	writel(nfcont & ~S5PV210_NFCONT_nFCE0, host->regs + S5PV210_NFCONT);
-+
-+	for (i = 0; i < op->ninstrs; i++) {
-+		const struct nand_op_instr *instr = &op->instrs[i];
-+
-+		switch (instr->type) {
-+		case NAND_OP_CMD_INSTR:
-+			writeb(instr->ctx.cmd.opcode, host->regs + S5PV210_NFCMMD);
-+			break;
-+		case NAND_OP_ADDR_INSTR:
-+			for (j = 0; j < instr->ctx.addr.naddrs; j++)
-+				writeb(instr->ctx.addr.addrs[j],
-+				       host->regs + S5PV210_NFADDR);
-+			break;
-+		case NAND_OP_DATA_IN_INSTR:
-+			s5pv210_read_buf(host, instr->ctx.data.buf.in,
-+					 instr->ctx.data.len);
-+			break;
-+		case NAND_OP_DATA_OUT_INSTR:
-+			s5pv210_write_buf(host, instr->ctx.data.buf.out,
-+					  instr->ctx.data.len);
-+			break;
-+		case NAND_OP_WAITRDY_INSTR:
-+			ret = readl_poll_timeout(host->regs + S5PV210_NFSTAT,
-+						 nfstat,
-+						 nfstat & S5PV210_NFSTAT_READY,
-+						 1,
-+						 instr->ctx.waitrdy.timeout_ms * 1000);
-+			if (ret)
-+				goto out;
-+			break;
-+		}
-+		if (instr->delay_ns)
-+			ndelay(instr->delay_ns);
-+	}
-+
-+out:
-+	nfcont = readl(host->regs + S5PV210_NFCONT);
-+	writel(nfcont | S5PV210_NFCONT_nFCE0, host->regs + S5PV210_NFCONT);
-+	return ret;
-+}
-+
-+static int s5pv210_read_page_bch40(struct nand_chip *chip, u8 *buf,
-+				   int oob_required, int page)
-+{
-+	struct s5pv210_nand_host *host = nand_get_controller_data(chip);
-+	struct mtd_info *mtd = nand_to_mtd(chip);
-+	unsigned int step, max_bf = 0;
-+	int ret;
-+
-+	ret = nand_read_page_op(chip, page, 0, buf, mtd->writesize);
-+	if (ret)
-+		return ret;
-+	ret = nand_read_data_op(chip, chip->oob_poi, mtd->oobsize, false, false);
-+	if (ret)
-+		return ret;
-+
-+	for (step = 0; step < S5PV210_PAGE_SIZE / S5PV210_DATA_STEP; step++) {
-+		ret = s5pv210_bch_decode_step(host->bch_data,
-+			buf + step * S5PV210_DATA_STEP, S5PV210_DATA_STEP,
-+			host->data_mask,
-+			chip->oob_poi + S5PV210_DATA_ECC_OFFSET +
-+			step * S5PV210_DATA_ECC_BYTES);
-+		if (ret < 0) {
-+			mtd->ecc_stats.failed++;
-+		} else {
-+			mtd->ecc_stats.corrected += ret;
-+			if ((unsigned int)ret > max_bf)
-+				max_bf = ret;
-+		}
-+	}
-+
-+	ret = s5pv210_bch_decode_step(host->bch_tags,
-+		chip->oob_poi + S5PV210_TAG_OFFSET, S5PV210_TAG_SIZE,
-+		host->tag_mask, chip->oob_poi + S5PV210_TAG_ECC_OFFSET);
-+	if (ret < 0) {
-+		mtd->ecc_stats.failed++;
-+	} else {
-+		mtd->ecc_stats.corrected += ret;
-+		if ((unsigned int)ret > max_bf)
-+			max_bf = ret;
-+	}
-+
-+	return max_bf;
-+}
-+
-+static int s5pv210_write_page_bch40(struct nand_chip *chip, const u8 *buf,
-+				    int oob_required, int page)
-+{
-+	struct s5pv210_nand_host *host = nand_get_controller_data(chip);
-+	struct mtd_info *mtd = nand_to_mtd(chip);
-+	unsigned int step;
-+	int ret;
-+
-+	if (!oob_required)
-+		memset(chip->oob_poi, 0xff, mtd->oobsize);
-+	memset(chip->oob_poi, 0xff, S5PV210_TAG_OFFSET);
-+	memset(chip->oob_poi + S5PV210_TAG_ECC_OFFSET + S5PV210_TAG_ECC_BYTES,
-+	       0xff, mtd->oobsize - (S5PV210_TAG_ECC_OFFSET + S5PV210_TAG_ECC_BYTES));
-+
-+	for (step = 0; step < S5PV210_PAGE_SIZE / S5PV210_DATA_STEP; step++)
-+		s5pv210_bch_encode_step(host->bch_data,
-+			buf + step * S5PV210_DATA_STEP, S5PV210_DATA_STEP,
-+			host->data_mask,
-+			chip->oob_poi + S5PV210_DATA_ECC_OFFSET +
-+			step * S5PV210_DATA_ECC_BYTES);
-+	s5pv210_bch_encode_step(host->bch_tags,
-+		chip->oob_poi + S5PV210_TAG_OFFSET, S5PV210_TAG_SIZE,
-+		host->tag_mask, chip->oob_poi + S5PV210_TAG_ECC_OFFSET);
-+
-+	ret = nand_prog_page_begin_op(chip, page, 0, buf, mtd->writesize);
-+	if (ret)
-+		return ret;
-+	ret = nand_write_data_op(chip, chip->oob_poi, mtd->oobsize, false);
-+	if (ret)
-+		return ret;
-+	return nand_prog_page_end_op(chip);
-+}
-+
-+static int s5pv210_attach_chip(struct nand_chip *chip)
-+{
-+	struct s5pv210_nand_host *host = nand_get_controller_data(chip);
-+	struct mtd_info *mtd = nand_to_mtd(chip);
-+	u8 *scratch;
-+
-+	if (mtd->writesize != S5PV210_PAGE_SIZE ||
-+	    mtd->oobsize != S5PV210_OOB_SIZE ||
-+	    mtd->erasesize != SZ_1M) {
-+		dev_err(host->dev, "unsupported NAND geometry (%u/%u/%u)\n",
-+			mtd->writesize, mtd->oobsize, mtd->erasesize);
-+		return -ENODEV;
-+	}
-+
-+	host->bch_data = bch_init(14, S5PV210_DATA_STRENGTH, 0, false);
-+	if (!host->bch_data)
-+		return -ENOMEM;
-+	host->bch_tags = bch_init(13, S5PV210_TAG_STRENGTH, 0, false);
-+	if (!host->bch_tags) {
-+		bch_free(host->bch_data);
-+		host->bch_data = NULL;
-+		return -ENOMEM;
-+	}
-+	scratch = kmalloc(S5PV210_DATA_STEP, GFP_KERNEL);
-+	if (!scratch) {
-+		bch_free(host->bch_tags);
-+		bch_free(host->bch_data);
-+		host->bch_tags = host->bch_data = NULL;
-+		return -ENOMEM;
-+	}
-+	s5pv210_bch_make_mask(host->bch_data, S5PV210_DATA_STEP,
-+			      scratch, host->data_mask);
-+	s5pv210_bch_make_mask(host->bch_tags, S5PV210_TAG_SIZE,
-+			      scratch, host->tag_mask);
-+	kfree(scratch);
-+
-+	chip->ecc.engine_type = NAND_ECC_ENGINE_TYPE_ON_HOST;
-+	chip->ecc.algo = NAND_ECC_ALGO_BCH;
-+	chip->ecc.size = S5PV210_DATA_STEP;
-+	chip->ecc.bytes = S5PV210_DATA_ECC_BYTES;
-+	chip->ecc.strength = S5PV210_DATA_STRENGTH;
-+	chip->ecc.read_page = s5pv210_read_page_bch40;
-+	chip->ecc.write_page = s5pv210_write_page_bch40;
-+	chip->badblockbits = 4;
-+	chip->options |= NAND_BBM_FIRSTPAGE | NAND_BBM_LASTPAGE;
-+	mtd->bitflip_threshold = 16;
-+	mtd_set_ooblayout(mtd, &s5pv210_ooblayout_ops);
-+
-+	dev_info(host->dev, "S5PV210 MLC NAND BCH40/1KiB + BCH16-tags ready\n");
-+	return 0;
-+}
-+
-+static void s5pv210_detach_chip(struct nand_chip *chip)
-+{
-+	struct s5pv210_nand_host *host = nand_get_controller_data(chip);
-+
-+	bch_free(host->bch_tags);
-+	bch_free(host->bch_data);
-+	host->bch_tags = host->bch_data = NULL;
-+}
-+
-+static const struct nand_controller_ops s5pv210_nand_ops = {
-+	.exec_op = s5pv210_exec_op,
-+	.attach_chip = s5pv210_attach_chip,
-+	.detach_chip = s5pv210_detach_chip,
-+};
-+
-+static int s5pv210_nand_probe(struct platform_device *pdev)
-+{
-+	struct s5pv210_nand_host *host;
-+	struct device_node *np = pdev->dev.of_node, *child;
-+	struct nand_chip *chip;
-+	struct mtd_info *mtd;
-+	u32 nfconf, nfcont;
-+	int ret;
-+
-+	host = devm_kzalloc(&pdev->dev, sizeof(*host), GFP_KERNEL);
-+	if (!host)
-+		return -ENOMEM;
-+
-+	host->dev = &pdev->dev;
-+	host->regs = devm_platform_ioremap_resource(pdev, 0);
-+	if (IS_ERR(host->regs))
-+		return PTR_ERR(host->regs);
-+
-+	host->clk = devm_clk_get_enabled(&pdev->dev, "nand");
-+	if (IS_ERR(host->clk))
-+		return PTR_ERR(host->clk);
-+
-+	nfconf = readl(host->regs + S5PV210_NFCONF);
-+	nfconf |= S5PV210_NFCONF_ADDR_CYCLE | S5PV210_NFCONF_MLC;
-+	writel(nfconf, host->regs + S5PV210_NFCONF);
-+
-+	nfcont = readl(host->regs + S5PV210_NFCONT);
-+	nfcont |= S5PV210_NFCONT_ENABLE | S5PV210_NFCONT_nFCE0;
-+	nfcont &= ~S5PV210_NFCONT_LOCK;
-+	writel(nfcont, host->regs + S5PV210_NFCONT);
-+
-+	nand_controller_init(&host->controller);
-+	host->controller.ops = &s5pv210_nand_ops;
-+
-+	child = of_get_next_available_child(np, NULL);
-+	if (!child)
-+		return -ENODEV;
-+
-+	chip = &host->chip;
-+	nand_set_controller_data(chip, host);
-+	nand_set_flash_node(chip, child);
-+	chip->controller = &host->controller;
-+	chip->options = NAND_NO_SUBPAGE_WRITE | NAND_SKIP_BBTSCAN;
-+
-+	mtd = nand_to_mtd(chip);
-+	mtd->dev.parent = &pdev->dev;
-+	mtd->name = "s5pv210-nand";
-+
-+	ret = nand_scan(chip, 1);
-+	if (ret) {
-+		of_node_put(child);
-+		return ret;
-+	}
-+
-+	if (of_property_read_bool(pdev->dev.of_node, "samsung,allow-mlc-ubi"))
-+		mtd->type = MTD_NANDFLASH;
-+
-+	ret = mtd_device_register(mtd, NULL, 0);
-+	if (ret) {
-+		nand_cleanup(chip);
-+		of_node_put(child);
-+		return ret;
-+	}
-+
-+	platform_set_drvdata(pdev, host);
-+	of_node_put(child);
-+	return 0;
-+}
-+
-+static void s5pv210_nand_remove(struct platform_device *pdev)
-+{
-+	struct s5pv210_nand_host *host = platform_get_drvdata(pdev);
-+
-+	WARN_ON(mtd_device_unregister(nand_to_mtd(&host->chip)));
-+	nand_cleanup(&host->chip);
-+}
-+
-+static const struct of_device_id s5pv210_nand_of_match[] = {
-+	{ .compatible = "samsung,s5pv210-nand-bch40" },
-+	{ }
-+};
-+MODULE_DEVICE_TABLE(of, s5pv210_nand_of_match);
-+
-+static struct platform_driver s5pv210_nand_driver = {
-+	.probe = s5pv210_nand_probe,
-+	.remove = s5pv210_nand_remove,
-+	.driver = {
-+		.name = "s5pv210-nand-bch40",
-+		.of_match_table = s5pv210_nand_of_match,
-+	},
-+};
-+module_platform_driver(s5pv210_nand_driver);
-+
-+MODULE_DESCRIPTION("Samsung S5PV210 MLC NAND BCH40/1KiB driver");
-+MODULE_LICENSE("GPL");
+diff --git a/drivers/video/backlight/Kconfig b/drivers/video/backlight/Kconfig
 --- a/drivers/video/backlight/Kconfig
 +++ b/drivers/video/backlight/Kconfig
 @@ -529,6 +529,13 @@
@@ -1322,6 +4416,7 @@
  endif # BACKLIGHT_CLASS_DEVICE
  
  endmenu
+diff --git a/drivers/video/backlight/Makefile b/drivers/video/backlight/Makefile
 --- a/drivers/video/backlight/Makefile
 +++ b/drivers/video/backlight/Makefile
 @@ -64,3 +64,4 @@
@@ -1329,6 +4424,7 @@
  obj-$(CONFIG_BACKLIGHT_RAVE_SP)		+= rave-sp-backlight.o
  obj-$(CONFIG_BACKLIGHT_LED)		+= led_bl.o
 +obj-$(CONFIG_BACKLIGHT_FRIENDLYARM_1WIRE)	+= friendlyarm_1wire_bl.o
+diff --git a/drivers/video/backlight/friendlyarm_1wire_bl.c b/drivers/video/backlight/friendlyarm_1wire_bl.c
 --- /dev/null
 +++ b/drivers/video/backlight/friendlyarm_1wire_bl.c
 @@ -0,0 +1,286 @@

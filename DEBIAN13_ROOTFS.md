@@ -301,3 +301,23 @@ modetest -M exynos -c
 sudo modetest -M exynos -s 77@75:1920x1080
 ```
 
+---
+
+## 10. Accélérateurs multimédias matériels (`s5p-mfc`, `s5p-g2d`, `s5p-jpeg`, `exynos-rotator`)
+
+Les 4 accélérateurs DMA matériels du S5PV210 sont activés et chargés automatiquement par `udev` au démarrage :
+- **`exynos-rotator`** (compilé en dur dans `zImage`) : rotation 90°/180°/270° et miroir matériels via DRM.
+- **`s5p-g2d`** (`=m`, `/dev/video4`) : accélération 2D V4L2 M2M (blitting, remplissage, alpha-blending, mise à l'échelle).
+- **`s5p-jpeg`** (`=m`, `/dev/video5` encodeur, `/dev/video6` décodeur) : encodage/décodage JPEG matériel.
+- **`s5p-mfc`** (`=m`, MFC v5 H.264/MPEG-4/VC-1 jusqu'à 1080p30) : nécessite le firmware binaire `/lib/firmware/s5p-mfc.fw` fourni par le paquet Debian `firmware-samsung` (`sudo apt install firmware-samsung`, dépôt `non-free-firmware`) ainsi que deux régions mémoire réservées dans `s5pv210-mini210s.dts`.
+
+### Mémoire réservée du MFC (`reserved-memory`) — Dimensionnement et diagnostic
+Pour préserver la RAM sur les 512 Mio de la Mini210s, `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` réserve par défaut **24 Mio** en `no-map` :
+- `mfc_left` (Port A) : **`16 Mio`** (`0x1000000`)
+- `mfc_right` (Port B) : **`8 Mio`** (`0x800000`)
+
+Ce budget suffit pour du décodage 720p/1080p mono-flux. Si vous lisez des flux H.264 1080p lourds (beaucoup d'images de référence) ou faites de l'encodage + décodage simultanés, **comment détecter un manque de mémoire MFC** :
+- Surveiller `dmesg | grep s5p-mfc` : l'apparition de messages `dma_alloc_coherent ... failed`, `Not enough memory` ou d'erreurs `-ENOMEM` à l'ouverture d'un flux indique que `mfc_left` est trop petit.
+- Pour l'augmenter : éditer `size = <0x1000000>;` dans le nœud `region-mfc-left` de `arch/arm/boot/dts/samsung/s5pv210-mini210s.dts` (par exemple jusqu'à `0x2400000` = **36 Mio**, valeur du `exynos-mfc-reserved-memory.dtsi` upstream), recompiler `samsung/s5pv210-mini210s.dtb`, et le reflasher sur `/dev/mtd3`.
+
+
