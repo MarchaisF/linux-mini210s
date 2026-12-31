@@ -11,7 +11,7 @@ diff --git a/arch/arm/boot/dts/samsung/Makefile b/arch/arm/boot/dts/samsung/Make
 diff --git a/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts b/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts
 --- /dev/null
 +++ b/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,531 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * FriendlyARM Mini210s (Samsung S5PV210) Device Tree Source
@@ -424,6 +424,14 @@ diff --git a/arch/arm/boot/dts/samsung/s5pv210-mini210s.dts b/arch/arm/boot/dts/
 +};
 +
 +&usbphy {
++	status = "okay";
++};
++
++&ehci {
++	status = "okay";
++};
++
++&ohci {
 +	status = "okay";
 +};
 +
